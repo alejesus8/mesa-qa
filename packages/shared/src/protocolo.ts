@@ -47,6 +47,7 @@ export function mensajeAvisoPrivacidadVoz(
 
 export interface ManifiestoProyectoDev {
   version: string;
+  commit?: string;
   proyecto: InfoProyecto;
   endpointBase: string;
   fuente: 'paquete-dev' | 'servidor-global';
@@ -58,6 +59,7 @@ export interface ManifiestoProyectoDev {
 export interface EstadoServidor {
   ok: boolean;
   version: string;
+  commit?: string;
   ffmpeg: boolean;
   gh?: boolean;
   proyectos: Array<{ id: string; nombre: string; origenes: string[] }>;

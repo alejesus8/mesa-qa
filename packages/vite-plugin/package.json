@@ -1,6 +1,6 @@
 {
   "name": "@mesa-qa/vite",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -16,6 +16,7 @@
     "tipos": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@mesa-qa/server": "workspace:*"
+    "@mesa-qa/server": "workspace:*",
+    "typescript": "^5.8.3"
   }
 }

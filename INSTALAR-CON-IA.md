@@ -11,6 +11,17 @@
 
 ---
 
+## Flujo rápido en 4 comandos (recomendado para agentes de IA)
+
+Después de clonar/compilar MesaDeQa (Paso 2), usa este ciclo determinista en la raíz del proyecto huésped:
+
+1. **Diagnosticar:** `node "$MESA_QA_CLI" diagnostico --json`
+2. **Proponer plan al usuario:** `node "$MESA_QA_CLI" instalar --json`
+3. **Aplicar pasos seguros:** `node "$MESA_QA_CLI" instalar --aplicar --json` *(añade `--solo-proyecto`, `--destino <carpeta>` o `--copiar-extension "C:\Users\TU_USUARIO\mesa-qa-extension"` según aplique)*
+4. **Comprobar sin ensuciar el tablero:** `node "$MESA_QA_CLI" probar --simular --json` y `node "$MESA_QA_CLI" diagnostico --json`
+
+---
+
 ## Paso 1: Diagnóstico inicial (solo lectura)
 
 Inspecciona el entorno y el proyecto actual (en el directorio raíz donde está parado el usuario):
@@ -82,10 +93,15 @@ Antes de instalar, **explica al usuario en una frase la diferencia**:
    import { defineConfig } from 'vite';
 
    async function mesaDeQa() {
-     const ruta = resolve(homedir(), '.mesa-qa-app/packages/vite-plugin/dist/index.js');
-     if (!existsSync(ruta)) return undefined;
-     const { mesaQaVitePlugin } = await import(pathToFileURL(ruta).href);
-     return mesaQaVitePlugin({ raiz: '<raíz del repositorio>' });
+     try {
+       const ruta = resolve(homedir(), '.mesa-qa-app/packages/vite-plugin/dist/index.js');
+       if (!existsSync(ruta)) return undefined;
+       const { mesaQaVitePlugin } = await import(pathToFileURL(ruta).href);
+       return mesaQaVitePlugin({ raiz: '<raíz del repositorio>' });
+     } catch (err) {
+       console.warn('[MesaDeQa] No se pudo cargar el complemento:', err);
+       return undefined;
+     }
    }
 
    export default defineConfig(async ({ command }) => ({
@@ -221,7 +237,12 @@ Ejecuta el bloque que corresponda a tu ecosistema:
 Entrega al usuario un resumen corto y claro con:
 1. **Qué quedó listo** (proyecto registrado, repo/columna o modo local, skill `triaje-qa` y MCP configurados, estado de `ffmpeg` y `gh`).
 2. **Cómo cargar la extensión de Chrome/Edge (único paso en navegador):**
-   - Descargar y descomprimir `mesa-qa-extension-v0.1.1.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
+   - En **WSL**, copia la extensión a una ruta de Windows en un solo comando:
+     ```bash
+     node "$MESA_QA_CLI" extension --copiar-a "C:\Users\TU_USUARIO\mesa-qa-extension"
+     ```
+     *(También detecta si la copia quedó vieja al actualizar MesaDeQa.)*
+   - Descargar y descomprimir `mesa-qa-extension-v0.4.0.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
    - Abrir `chrome://extensions` → activar **Modo de desarrollador** → **Cargar descomprimida** y elegir esa carpeta.
 3. **Cómo arrancar MesaDeQa cuando haga QA:**
    ```bash

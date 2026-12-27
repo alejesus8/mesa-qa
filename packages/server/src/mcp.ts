@@ -12,6 +12,7 @@ import {
 } from './config.js';
 import { listarIssuesBandejaGithub } from './destinos/github.js';
 import { listarReportesLocales } from './destinos/local.js';
+import { obtenerInfoCompilacion } from './info-compilacion.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -207,7 +208,7 @@ export function iniciarMcpStdio(): void {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'mesa-qa', version: '0.3.0' },
+          serverInfo: { name: 'mesa-qa', version: obtenerInfoCompilacion().version },
         },
       });
       return;

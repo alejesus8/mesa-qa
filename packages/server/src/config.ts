@@ -40,6 +40,14 @@ export const esquemaConfigMesaQa = z.object({
   porDefecto: z.string().optional(),
   extensionesPermitidas: z.array(z.string().min(1)).default([]),
   token: z.string().min(1).optional(),
+  copiaExtension: z
+    .object({
+      ruta: z.string().min(1),
+      version: z.string().min(1),
+      commit: z.string().optional(),
+      copiadoEn: z.string().min(1),
+    })
+    .optional(),
   proyectos: z.array(esquemaProyecto).default([]),
 });
 export type ConfigMesaQa = z.infer<typeof esquemaConfigMesaQa>;

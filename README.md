@@ -65,7 +65,13 @@ pnpm --dir ~/.mesa-qa-app build
 
 ### 2. Cargar la extensión en Chrome o Edge
 
-**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.1.1.zip` (o la versión más reciente) desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
+**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.4.0.zip` (o la versión más reciente) desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
+
+**Opción en WSL (Chrome en Windows):** copia y registra la extensión automáticamente para recibir avisos si queda vieja:
+
+```bash
+node ~/.mesa-qa-app/packages/server/dist/cli.js extension --copiar-a "C:\Users\TU_USUARIO\mesa-qa-extension"
+```
 
 **Opción desde código:** usa la carpeta `~/.mesa-qa-app/packages/extension/dist`.
 
@@ -159,11 +165,16 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 | Comando | Qué hace |
 |---|---|
 | `mesa-qa serve` | Arranca el servidor local en `127.0.0.1:4747` |
-| `mesa-qa init [flags]` | Registra o actualiza un proyecto conservando campos previos (`--simular`, `--respaldo-local`, `--id`, `--origen`, `--repo` / `--local`) |
+| `mesa-qa init [flags]` | Registra o actualiza un proyecto conservando campos previos (`--simular`, `--respaldo-local`, `--transcripcion`, `--id`, `--origen`, `--repo` / `--local`) |
+| `mesa-qa diagnostico [--json]` | Revisa Node, `ffmpeg`, `gh`, proyecto, tablero, complemento Vite, extensión y versiones con causa y arreglo |
+| `mesa-qa probar [--simular \| --real]` | Recorre todo el flujo sin ensuciar el tablero (o crea un Issue marcado como prueba con `--real` y ofrece borrarlo) |
+| `mesa-qa instalar [--json] [--aplicar]` | Detecta el entorno, propone un plan (Vite vs servidor global) y aplica pasos seguros |
+| `mesa-qa extension --copiar-a <ruta>` | Copia la extensión (convierte rutas Windows en WSL) y avisa si quedó desactualizada |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
 | `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` (`--agente`, `--proyecto`, `--solo-proyecto`, `--destino <carpeta>`) |
 | `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |
 | `mesa-qa mcp` | Inicia el servidor MCP (`stdio`) con `listar_bandeja_qa`, `leer_reporte_qa` y `registrar_proyecto_qa` |
+| `mesa-qa --version` | Muestra versión y commit compilado (también incluido en `/salud` y el manifiesto) |
 
 ---
 
@@ -171,7 +182,8 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 
 - `packages/shared` (`@mesa-qa/shared`): esquemas Zod, protocolo y redacción de secretos.
 - `packages/server` (`@mesa-qa/server`): servidor HTTP, `crearMiddlewareMesaQa`, `ffmpeg`, transcripción multi-proveedor, destinos `github`/`local`, CLI y MCP.
-- `packages/vite-plugin` (`@mesa-qa/vite`): plugin dev de Vite con `data-qa-origen`.
+- `packages/vite-plugin` (`@mesa-qa/vite`): plugin dev de Vite basado en AST de TypeScript + Source Map v3 (cubre multilínea, pegadas a llave y genéricas `<Combobox<Opcion>`) con `try/catch` para nunca impedir el arranque de Vite.
+- `.github/workflows/verificar.yml`: integración continua en GitHub Actions ejecutando `pnpm verificar`.
 - `packages/extension`: extensión Manifest V3 (Vanilla TS + Shadow DOM + Offscreen Document).
 - `skills/triaje-qa/SKILL.md`: skill agnóstica de triaje.
 - `INSTALAR-CON-IA.md`: protocolo de autoinstalación para agentes de IA.
