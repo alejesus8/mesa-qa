@@ -95,12 +95,12 @@ Si el proyecto usa **Vite** y el usuario quiere **Nivel 3** (coordenada exacta `
    *(o usa `npm install -D "$MESA_QA_DIR/packages/vite-plugin"` si el proyecto usa npm)*.
 3. Añade el plugin en `vite.config.*` (se activa únicamente en modo dev porque tiene `apply: 'serve'`):
    ```ts
-   import { mesaQa } from '@mesa-qa/vite';
+   import { mesaQaVitePlugin } from '@mesa-qa/vite';
 
    // Dentro de plugins: [ ... ]
-   mesaQa({
-     // Opcional: si ya registraste el proyecto en ~/.mesa-qa/config.json, lo toma automáticamente.
-     cabecerasContexto: [], // ej. ['x-tenant-id']
+   mesaQaVitePlugin({
+     // Carpeta con la que registraste el proyecto. Solo hace falta si `vite.config.*` no está en la raíz.
+     raiz: process.cwd(),
    })
    ```
 

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -356,6 +356,30 @@ describe('transcripción, alineación de gestos y middleware dev', () => {
       const salud = await (await fetch(`${base}/__mesa-qa/salud`)).json() as { ok: boolean };
       expect(salud.ok).toBe(true);
     } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+
+  it('entrega el manifiesto sin esperar a gh: la extensión solo espera 700 ms', async () => {
+    const dir = crearTempDir();
+    writeFileSync(join(dir, 'gh'), '#!/bin/sh\nsleep 2\n', { mode: 0o755 });
+    const rutaPrevia = process.env.PATH;
+    process.env.PATH = `${dir}:${rutaPrevia}`;
+    const mw = crearMiddlewareMesaQa({
+      rutaRepo: dir,
+      proyecto: { id: 'mi-app', nombre: 'Mi App', destino: { tipo: 'local', carpeta: dir } },
+    });
+    const srv = createServer((req, res) => mw(req, res, () => res.end()));
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const resp = await fetch(`http://127.0.0.1:${port}/.well-known/mesa-qa.json`, {
+        signal: AbortSignal.timeout(700),
+      });
+      expect(resp.status).toBe(200);
+    } finally {
+      process.env.PATH = rutaPrevia;
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
