@@ -1,4 +1,13 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { cargarConfig, guardarConfig, rutaConfigGlobal } from './config.js';
 import { obtenerInfoCompilacion, rutaRaizMesaQa } from './info-compilacion.js';
@@ -52,6 +61,32 @@ export function rutaDistExtension(): string {
   return join(rutaRaizMesaQa(), 'packages', 'extension', 'dist');
 }
 
+function esCopiaDeMesaDeQa(carpeta: string): boolean {
+  if (existsSync(join(carpeta, ARCHIVO_METADATOS))) return true;
+  // Las copias hechas a mano antes de la 0.4.0 no llevan metadatos.
+  try {
+    const manifiesto: unknown = JSON.parse(readFileSync(join(carpeta, 'manifest.json'), 'utf8'));
+    return (manifiesto as { name?: unknown } | null)?.name === 'MesaDeQa';
+  } catch {
+    return false;
+  }
+}
+
+/** Copiar reemplaza la carpeta entera: si tiene archivos de otra cosa, se perderían. */
+function exigirDestinoReemplazable(destino: string, dist: string): void {
+  if (resolve(destino) === resolve(dist)) {
+    throw new Error(`"${destino}" es la carpeta de donde se copia la extensión. Indica otra.`);
+  }
+  if (!existsSync(destino)) return;
+  if (statSync(destino).isDirectory()) {
+    if (readdirSync(destino).length === 0 || esCopiaDeMesaDeQa(destino)) return;
+  }
+  throw new Error(
+    `"${destino}" ya tiene otros archivos y copiar ahí los borraría. No se cambió nada. ` +
+      `Indica una carpeta nueva o vacía, por ejemplo "${join(destino, 'mesa-qa-extension')}".`,
+  );
+}
+
 export function copiarExtensionA(
   destinoRaw: string,
   opciones: {
@@ -73,6 +108,7 @@ export function copiarExtensionA(
   const version = opciones.version ?? info.version;
   const commit = opciones.commit ?? info.commit;
 
+  exigirDestinoReemplazable(destino, dist);
   rmSync(destino, { recursive: true, force: true });
   mkdirSync(dirname(destino), { recursive: true });
   cpSync(dist, destino, { recursive: true });

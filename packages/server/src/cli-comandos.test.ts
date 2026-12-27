@@ -185,6 +185,29 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
     expect(alDia.desactualizada).toBe(false);
   });
 
+  it('copiar la extensión no borra una carpeta con archivos ajenos', () => {
+    const base = crearTempDir();
+    const dist = join(base, 'dist');
+    const ajena = join(base, 'escritorio');
+    const copiaVieja = join(base, 'copia-0.1.1');
+    const rutaConfig = join(base, 'config.json');
+    for (const carpeta of [dist, ajena, copiaVieja]) mkdirSync(carpeta);
+    const manifiesto = JSON.stringify({ name: 'MesaDeQa', version: '0.4.0' });
+    writeFileSync(join(dist, 'manifest.json'), manifiesto);
+    writeFileSync(join(ajena, 'informe.txt'), 'importante');
+    writeFileSync(join(copiaVieja, 'manifest.json'), JSON.stringify({ name: 'MesaDeQa', version: '0.1.1' }));
+    const opciones = { rutaDist: dist, rutaConfig, wsl: false };
+
+    expect(() => copiarExtensionA(ajena, opciones)).toThrow('otros archivos');
+    expect(readFileSync(join(ajena, 'informe.txt'), 'utf8')).toBe('importante');
+    expect(() => copiarExtensionA(dist, opciones)).toThrow('de donde se copia');
+    expect(existsSync(join(dist, 'manifest.json'))).toBe(true);
+    expect(existsSync(rutaConfig)).toBe(false);
+
+    copiarExtensionA(copiaVieja, opciones);
+    expect(readFileSync(join(copiaVieja, 'manifest.json'), 'utf8')).toBe(manifiesto);
+  });
+
   it('/salud incluye version 0.4.0 y commit compilado', async () => {
     const { server, puerto } = await iniciarServidorMesaQa({
       puerto: 0,
