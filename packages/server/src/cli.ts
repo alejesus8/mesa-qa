@@ -6,8 +6,11 @@ import {
   agregarOActualizarProyecto,
   cargarConfig,
   cargarConfigLocalDeRepo,
+  combinarProyectoConExistente,
   guardarConfig,
   rutaConfigGlobal,
+  type CambiosInitProyecto,
+  type DiferenciaCampo,
   type ProyectoQa,
 } from './config.js';
 import { prepararRepoGithub } from './destinos/github.js';
@@ -70,13 +73,38 @@ function normalizarIdProyecto(texto: string): string {
     .replace(/^-+|-+$/g, '') || 'mi-app';
 }
 
-function guardarProyecto(proyecto: ProyectoQa, escribirLocal: boolean): void {
+function imprimirCambiosProyecto(cambios: readonly DiferenciaCampo[]): void {
+  if (cambios.length === 0) {
+    console.log('Sin cambios respecto a la configuración existente.');
+    return;
+  }
+  console.log('Cambios detectados:');
+  for (const c of cambios) {
+    if (c.antes === undefined) {
+      console.log(`  + ${c.campo}: ${JSON.stringify(c.despues)}`);
+    } else {
+      console.log(`  ~ ${c.campo}: ${JSON.stringify(c.antes)} -> ${JSON.stringify(c.despues)}`);
+    }
+  }
+}
+
+function guardarProyecto(
+  proyecto: ProyectoQa,
+  cambios: readonly DiferenciaCampo[],
+  opciones: { escribirLocal: boolean; simular: boolean },
+): void {
+  imprimirCambiosProyecto(cambios);
+  if (opciones.simular) {
+    console.log('[--simular] No se escribió ningún archivo de configuración.');
+    return;
+  }
+
   const config = cargarConfig();
   const actualizada = agregarOActualizarProyecto(config, proyecto);
   guardarConfig(actualizada);
   console.log(`Proyecto "${proyecto.nombre}" (${proyecto.id}) guardado en ${rutaConfigGlobal()}`);
 
-  if (escribirLocal) {
+  if (opciones.escribirLocal) {
     const archivoLocal = join(proyecto.rutaLocal, '.mesa-qa.json');
     writeFileSync(archivoLocal, `${JSON.stringify(proyecto, null, 2)}\n`, 'utf8');
     console.log(`Configuración local escrita en ${archivoLocal}`);
@@ -85,55 +113,87 @@ function guardarProyecto(proyecto: ProyectoQa, escribirLocal: boolean): void {
 
 async function comandoInit(argv: readonly string[]): Promise<void> {
   const args = parsearArgs(argv);
+  const simular = args.banderas.has('simular');
+  const escribirLocal = args.banderas.has('escribir-local');
+  const configActual = cargarConfig();
+
   const noInteractivo =
     args.banderas.has('no-interactivo') ||
     args.valores.has('id') ||
     args.valores.has('origen') ||
     args.valores.has('repo') ||
     args.banderas.has('local') ||
-    args.valores.has('local');
+    args.valores.has('local') ||
+    args.valores.has('respaldo-local') ||
+    simular;
 
   if (noInteractivo) {
     const rutaLocal = resolve(primerValor(args, 'ruta') || process.cwd());
     const id = normalizarIdProyecto(primerValor(args, 'id') || basename(rutaLocal));
-    const nombre = primerValor(args, 'nombre') || id;
-    const origenes = listaValores(args, 'origen');
-    const origenesFinales = origenes.length > 0 ? origenes : ['http://localhost:5173'];
-    const cabecerasContexto = listaValores(args, 'cabecera').map((c) => c.toLowerCase());
+    const existente = configActual.proyectos.find((p) => p.id === id);
+
+    const nombre = args.valores.has('nombre') ? primerValor(args, 'nombre') : undefined;
+    const origenes = args.valores.has('origen') ? listaValores(args, 'origen') : undefined;
+    const cabecerasContexto = args.valores.has('cabecera')
+      ? listaValores(args, 'cabecera').map((c) => c.toLowerCase())
+      : undefined;
+    const respaldoLocal = args.valores.has('respaldo-local')
+      ? resolve(primerValor(args, 'respaldo-local') || '')
+      : undefined;
+
     const repo = primerValor(args, 'repo');
-    const etiqueta = primerValor(args, 'etiqueta') || 'qa:entrada';
-    const mediaRelease = primerValor(args, 'release') || '_qa-media';
+    const etiqueta = primerValor(args, 'etiqueta');
+    const mediaRelease = primerValor(args, 'release');
     const projectOwner = primerValor(args, 'project-owner');
     const projectNumberRaw = primerValor(args, 'project-number');
-    const columna = primerValor(args, 'columna') || 'Bandeja QA';
+    const columna = primerValor(args, 'columna');
+    const quiereLocal = args.banderas.has('local') || args.valores.has('local');
     const carpetaLocalArg = primerValor(args, 'local');
 
-    let project: { owner: string; number: number; columna: string } | undefined;
+    let project: { owner: string; number: number; columna?: string } | undefined;
     if (projectOwner && projectNumberRaw) {
       const numero = Number.parseInt(projectNumberRaw, 10);
       if (!Number.isInteger(numero) || numero <= 0) {
         throw new Error(`--project-number inválido: ${projectNumberRaw}`);
       }
-      project = { owner: projectOwner, number: numero, columna };
+      project = { owner: projectOwner, number: numero, ...(columna ? { columna } : {}) };
     }
 
-    const destino = repo
-      ? {
-          tipo: 'github' as const,
-          repo,
-          etiqueta,
-          mediaRelease,
-          ...(project ? { project } : {}),
-        }
-      : {
-          tipo: 'local' as const,
-          carpeta: resolve(carpetaLocalArg || join(rutaLocal, '.mesa-qa', 'reportes')),
-        };
+    let destino: CambiosInitProyecto['destino'];
+    if (repo) {
+      destino = {
+        tipo: 'github',
+        repo,
+        ...(etiqueta ? { etiqueta } : {}),
+        ...(mediaRelease ? { mediaRelease } : {}),
+        ...(project ? { project } : {}),
+      };
+    } else if (quiereLocal) {
+      destino = {
+        tipo: 'local',
+        ...(carpetaLocalArg ? { carpeta: resolve(carpetaLocalArg) } : {}),
+      };
+    } else if (project && existente?.destino.tipo === 'github') {
+      destino = {
+        tipo: 'github',
+        repo: existente.destino.repo,
+        ...(etiqueta ? { etiqueta } : {}),
+        ...(mediaRelease ? { mediaRelease } : {}),
+        project,
+      };
+    }
 
-    guardarProyecto(
-      { id, nombre, rutaLocal, origenes: origenesFinales, cabecerasContexto, destino },
-      args.banderas.has('escribir-local'),
-    );
+    const { proyecto, cambios } = combinarProyectoConExistente(existente, {
+      id,
+      ...(nombre ? { nombre } : {}),
+      ...(args.valores.has('ruta') ? { rutaLocal } : {}),
+      ...(origenes && origenes.length > 0 ? { origenes } : {}),
+      ...(respaldoLocal ? { respaldoLocal } : {}),
+      ...(cabecerasContexto !== undefined ? { cabecerasContexto } : {}),
+      ...(destino ? { destino } : {}),
+    });
+
+    guardarProyecto(proyecto, cambios, { escribirLocal, simular });
     return;
   }
 
@@ -142,37 +202,41 @@ async function comandoInit(argv: readonly string[]): Promise<void> {
     const cwd = process.cwd();
     const idSugerido = normalizarIdProyecto(basename(cwd));
     const id = normalizarIdProyecto((await rl.question(`ID del proyecto [${idSugerido}]: `)).trim() || idSugerido);
-    const nombre = (await rl.question(`Nombre visible [${id}]: `)).trim() || id;
-    const origenesRaw = (await rl.question('Orígenes dev separados por coma [http://localhost:5173]: ')).trim();
-    const origenes = (origenesRaw || 'http://localhost:5173')
+    const existente = configActual.proyectos.find((p) => p.id === id);
+
+    const nombreDefault = existente?.nombre ?? id;
+    const nombre = (await rl.question(`Nombre visible [${nombreDefault}]: `)).trim() || nombreDefault;
+    const origenesDefault = (existente?.origenes ?? ['http://localhost:5173']).join(', ');
+    const origenesRaw = (await rl.question(`Orígenes dev separados por coma [${origenesDefault}]: `)).trim();
+    const origenes = (origenesRaw || origenesDefault)
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const repo = (await rl.question('Repo GitHub (dueno/nombre, vacío para solo local): ')).trim();
+    const repoDefault = existente?.destino.tipo === 'github' ? existente.destino.repo : '';
+    const repoRaw = (
+      await rl.question(`Repo GitHub (dueno/nombre, vacío para conservar o local) [${repoDefault || 'local'}]: `)
+    ).trim();
+    const repo = repoRaw || repoDefault;
+    const cabecerasDefault = (existente?.cabecerasContexto ?? []).join(', ');
     const cabecerasRaw = (
-      await rl.question('Cabeceras de contexto permitidas (ej. x-tenant-id, vacío si ninguna): ')
+      await rl.question(`Cabeceras de contexto permitidas (ej. x-tenant-id) [${cabecerasDefault}]: `)
     ).trim();
     const cabecerasContexto = cabecerasRaw
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
+      ? cabecerasRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+      : existente?.cabecerasContexto ?? [];
 
-    const destino = repo
-      ? {
-          tipo: 'github' as const,
-          repo,
-          etiqueta: 'qa:entrada',
-          mediaRelease: '_qa-media',
-        }
-      : {
-          tipo: 'local' as const,
-          carpeta: join(cwd, '.mesa-qa', 'reportes'),
-        };
+    const { proyecto, cambios } = combinarProyectoConExistente(existente, {
+      id,
+      nombre,
+      rutaLocal: existente?.rutaLocal ?? cwd,
+      origenes,
+      cabecerasContexto,
+      destino: repo
+        ? { tipo: 'github', repo }
+        : { tipo: 'local', carpeta: existente?.destino.tipo === 'local' ? existente.destino.carpeta : join(cwd, '.mesa-qa', 'reportes') },
+    });
 
-    guardarProyecto(
-      { id, nombre, rutaLocal: cwd, origenes, cabecerasContexto, destino },
-      args.banderas.has('escribir-local'),
-    );
+    guardarProyecto(proyecto, cambios, { escribirLocal, simular });
   } finally {
     rl.close();
   }
@@ -262,12 +326,12 @@ function imprimirAyuda(): void {
 
 Uso:
   mesa-qa serve                                  Arranca el servidor local en 127.0.0.1:4747
-  mesa-qa init [opciones]                        Registra un proyecto (interactivo o con flags)
+  mesa-qa init [opciones]                        Registra o actualiza un proyecto (conserva campos previos)
     --id <id> --nombre <nombre> --origen <url>
-    --repo <dueno/repo> | --local [carpeta]
+    --repo <dueno/repo> | --local [carpeta] --respaldo-local <dir>
     --etiqueta <qa:entrada> --release <_qa-media>
     --project-owner <owner> --project-number <n> --columna <"Bandeja QA">
-    --cabecera <nombre> --ruta <dir> --escribir-local --no-interactivo
+    --cabecera <nombre> --ruta <dir> --escribir-local --simular --no-interactivo
   mesa-qa setup-github [opciones]                Crea etiqueta, Release _qa-media y columna en Project v2
     --repo <dueno/repo> [--etiqueta ...] [--release ...]
     [--project-owner <owner> --project-number <n> --columna <"Bandeja QA">]

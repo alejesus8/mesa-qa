@@ -34,8 +34,19 @@ export interface EstadoServidor {
   ok: boolean;
   version: string;
   ffmpeg: boolean;
-  gh: boolean;
+  gh?: boolean;
   proyectos: Array<{ id: string; nombre: string; origenes: string[] }>;
+}
+
+/**
+ * Etiqueta legible para el estado de autenticación de `gh` en el popup.
+ * Mientras no termina la primera revisión (`undefined`), muestra «Revisando…».
+ */
+export function textoEstadoGh(ghAutenticado: boolean | undefined, servidorOk: boolean): string {
+  if (!servidorOk) return '—';
+  if (ghAutenticado === true) return 'Autenticado ✓';
+  if (ghAutenticado === false) return 'No autenticado';
+  return 'Revisando…';
 }
 
 export interface RespuestaReportar {

@@ -1,6 +1,6 @@
 {
   "name": "mesa-qa",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "Herramienta agnóstica de QA visual, replay 30 s, maqueta en vivo, voz+láser y triaje a GitHub Projects",
   "license": "MIT",
@@ -21,7 +21,7 @@
     "build": "pnpm -r build",
     "tipos": "pnpm -r tipos",
     "test": "vitest run",
-    "verificar": "pnpm tipos && pnpm test && pnpm build",
+    "verificar": "pnpm build && pnpm tipos && pnpm test",
     "servir": "node packages/server/dist/cli.js serve",
     "mcp": "node packages/server/dist/cli.js mcp",
     "init-proyecto": "node packages/server/dist/cli.js init",

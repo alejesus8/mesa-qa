@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MesaDeQa",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "QA visual agnóstico: Disparo en Frío (:hover/menús), Replay 30 s inmune a F5, Maqueta en Vivo y Voz + Láser hacia Bandeja QA.",
   "permissions": [
     "activeTab",

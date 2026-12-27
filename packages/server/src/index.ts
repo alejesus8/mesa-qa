@@ -1,4 +1,5 @@
 export * from './config.js';
+export * from './resolver-repo.js';
 export * from './servidor.js';
 export * from './procesar-video.js';
 export * from './transcribir.js';

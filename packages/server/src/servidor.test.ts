@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createServer, request as httpRequest } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
+import { textoEstadoGh } from '@mesa-qa/shared';
 import {
+  combinarProyectoConExistente,
   esOrigenDeDesarrollo,
   esquemaConfigMesaQa,
   resolverProyectoPorUrl,
@@ -19,7 +21,8 @@ import {
   extraerFotogramasClave,
   rutaFfmpeg,
 } from './procesar-video.js';
-import { crearMiddlewareMesaQa, iniciarServidorMesaQa } from './servidor.js';
+import { autodetectarProyectoDesdeRepo, normalizarRepoGithub } from './resolver-repo.js';
+import { crearMiddlewareMesaQa, crearMonitorGh, iniciarServidorMesaQa } from './servidor.js';
 import {
   alinearMarcasConSenales,
   extraerAudioOgg,
@@ -787,6 +790,172 @@ describe('regresión Falla 2: blindaje HTTP contra páginas web abiertas en el n
       expect(propia.status).toBe(200);
     } finally {
       await new Promise<void>((resolve) => srvExt.server.close(() => resolve()));
+    }
+  });
+});
+
+describe('P1: monorepos, worktrees, /salud sin bloquear por gh e init no destructivo', () => {
+  it('detecta el proyecto registrado desde apps/web, desde un git worktree y por remoto origin', async () => {
+    const base = crearTempDir();
+    const repoMain = join(base, 'repo-principal');
+    const appsWeb = join(repoMain, 'apps', 'web');
+    const worktreeDir = join(base, 'repo-worktree');
+    const worktreeWeb = join(worktreeDir, 'apps', 'web');
+    const clonRemoto = join(base, 'clon-remoto');
+
+    mkdirSync(appsWeb, { recursive: true });
+    await execFileAsync('git', ['init', '-b', 'main', repoMain]);
+    await execFileAsync('git', ['-C', repoMain, 'config', 'user.email', 'test@ejemplo.test']);
+    await execFileAsync('git', ['-C', repoMain, 'config', 'user.name', 'Test']);
+    await execFileAsync('git', ['-C', repoMain, 'remote', 'add', 'origin', 'https://github.com/tu-usuario/mi-monorepo.git']);
+    writeFileSync(join(appsWeb, 'index.html'), '<h1>hola</h1>\n', 'utf8');
+    await execFileAsync('git', ['-C', repoMain, 'add', '.']);
+    await execFileAsync('git', ['-C', repoMain, 'commit', '-m', 'init']);
+    await execFileAsync('git', ['-C', repoMain, 'worktree', 'add', '-b', 'rama-qa', worktreeDir]);
+
+    mkdirSync(clonRemoto, { recursive: true });
+    await execFileAsync('git', ['init', '-b', 'main', clonRemoto]);
+    await execFileAsync('git', ['-C', clonRemoto, 'remote', 'add', 'origin', 'git@github.com:tu-usuario/mi-monorepo.git']);
+
+    expect(normalizarRepoGithub('https://github.com/Tu-Usuario/Mi-Monorepo.git')).toBe('tu-usuario/mi-monorepo');
+    expect(normalizarRepoGithub('git@github.com:tu-usuario/mi-monorepo.git')).toBe('tu-usuario/mi-monorepo');
+
+    const config = esquemaConfigMesaQa.parse({
+      proyectos: [
+        {
+          id: 'mi-mono',
+          nombre: 'Mi Monorepo',
+          rutaLocal: repoMain,
+          origenes: ['http://localhost:5173'],
+          respaldoLocal: join(base, 'respaldo'),
+          destino: {
+            tipo: 'github',
+            repo: 'tu-usuario/mi-monorepo',
+            etiqueta: 'qa:entrada',
+            mediaRelease: '_qa-media',
+            project: { owner: 'tu-usuario', number: 7, columna: 'Bandeja QA' },
+          },
+        },
+      ],
+    });
+
+    const desdeSubcarpeta = await autodetectarProyectoDesdeRepo(appsWeb, undefined, { config });
+    expect(desdeSubcarpeta.id).toBe('mi-mono');
+    expect(desdeSubcarpeta.destino.tipo === 'github' ? desdeSubcarpeta.destino.project?.number : 0).toBe(7);
+
+    const desdeWorktree = await autodetectarProyectoDesdeRepo(worktreeWeb, undefined, { config });
+    expect(desdeWorktree.id).toBe('mi-mono');
+    expect(desdeWorktree.destino.tipo === 'github' ? desdeWorktree.destino.project?.number : 0).toBe(7);
+
+    const desdeClon = await autodetectarProyectoDesdeRepo(clonRemoto, undefined, { config });
+    expect(desdeClon.id).toBe('mi-mono');
+
+    // Cuando no coincide con ningún proyecto registrado, avisa explícitamente
+    const sinRegistro = join(base, 'otro-repo');
+    mkdirSync(sinRegistro, { recursive: true });
+    const avisos: string[] = [];
+    const fallback = await autodetectarProyectoDesdeRepo(sinRegistro, undefined, {
+      config,
+      avisar: (m) => avisos.push(m),
+    });
+    expect(fallback.id).toBe('otro-repo');
+    expect(avisos.some((a) => a.includes('sin tablero de GitHub Projects'))).toBe(true);
+  }, 20_000);
+
+  it('/salud no espera a gh auth status y muestra "Revisando…" mientras termina', async () => {
+    const dir = crearTempDir();
+    let resolverGh!: (v: boolean) => void;
+    const monitor = crearMonitorGh(
+      () => new Promise<boolean>((resolve) => {
+        resolverGh = resolve;
+      }),
+    );
+
+    const config = esquemaConfigMesaQa.parse({ carpetaPorDefecto: dir, proyectos: [] });
+    const { server, puerto } = await iniciarServidorMesaQa({
+      puerto: 0,
+      obtenerConfig: () => config,
+      monitorGh: monitor,
+    });
+
+    try {
+      const resp1 = await fetch(`http://127.0.0.1:${puerto}/salud`, {
+        signal: AbortSignal.timeout(700),
+      });
+      expect(resp1.status).toBe(200);
+      const data1 = (await resp1.json()) as { gh?: boolean };
+      expect(data1.gh).toBeUndefined();
+      expect(textoEstadoGh(data1.gh, true)).toBe('Revisando…');
+
+      resolverGh(true);
+      await new Promise((r) => setTimeout(r, 20));
+      const resp2 = await fetch(`http://127.0.0.1:${puerto}/salud`);
+      const data2 = (await resp2.json()) as { gh?: boolean };
+      expect(data2.gh).toBe(true);
+      expect(textoEstadoGh(data2.gh, true)).toBe('Autenticado ✓');
+      expect(textoEstadoGh(false, true)).toBe('No autenticado');
+      expect(textoEstadoGh(undefined, false)).toBe('—');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('init combina con configuración existente sin borrar respaldoLocal ni project, y --simular no escribe', async () => {
+    const existente = esquemaConfigMesaQa.parse({
+      proyectos: [
+        {
+          id: 'mi-app',
+          nombre: 'Mi App',
+          rutaLocal: '/ruta/a/mi-app',
+          origenes: ['http://localhost:5173'],
+          respaldoLocal: '/ruta/respaldo-custom',
+          cabecerasContexto: ['x-tenant-id'],
+          destino: {
+            tipo: 'github',
+            repo: 'tu-usuario/mi-app',
+            etiqueta: 'qa:entrada',
+            mediaRelease: '_qa-media',
+            project: { owner: 'tu-usuario', number: 3, columna: 'Bandeja QA' },
+          },
+        },
+      ],
+    }).proyectos[0]!;
+
+    const { proyecto, cambios } = combinarProyectoConExistente(existente, {
+      id: 'mi-app',
+      nombre: 'Mi App Renombrada',
+      destino: { tipo: 'github', repo: 'tu-usuario/mi-app' },
+    });
+
+    expect(proyecto.nombre).toBe('Mi App Renombrada');
+    expect(proyecto.respaldoLocal).toBe('/ruta/respaldo-custom');
+    expect(proyecto.cabecerasContexto).toEqual(['x-tenant-id']);
+    expect(proyecto.destino.tipo === 'github' ? proyecto.destino.project : undefined).toEqual({
+      owner: 'tu-usuario',
+      number: 3,
+      columna: 'Bandeja QA',
+    });
+    expect(cambios.map((c) => c.campo)).toEqual(['nombre']);
+
+    // Verificar CLI --simular no modifica el archivo de config
+    const dir = crearTempDir();
+    const configPath = join(dir, 'config.json');
+    const cliPath = join(process.cwd(), 'packages/server/dist/cli.js');
+    if (existsSync(cliPath)) {
+      writeFileSync(
+        configPath,
+        JSON.stringify({ puerto: 4747, carpetaPorDefecto: dir, proyectos: [existente] }, null, 2),
+        'utf8',
+      );
+      const antes = readFileSync(configPath, 'utf8');
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [cliPath, 'init', '--id', 'mi-app', '--nombre', 'Nuevo Nombre', '--simular'],
+        { env: { ...process.env, MESA_QA_CONFIG: configPath } },
+      );
+      expect(stdout).toContain('nombre');
+      expect(stdout).toContain('--simular');
+      expect(readFileSync(configPath, 'utf8')).toBe(antes);
     }
   });
 });

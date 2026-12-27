@@ -19,7 +19,6 @@ import {
 import { z } from 'zod';
 import {
   cargarConfig,
-  cargarConfigLocalDeRepo,
   carpetaRespaldoDelProyecto,
   esOrigenDeDesarrollo,
   resolverProyectoPorUrl,
@@ -29,11 +28,14 @@ import {
 import { ghDisponible, listarIssuesBandejaGithub, publicarEnGithub } from './destinos/github.js';
 import { guardarReporteLocal, listarReportesLocales } from './destinos/local.js';
 import { concatenarSegmentosWebm, ffmpegDisponible } from './procesar-video.js';
+import { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
 import { proveedorTranscripcionDisponible } from './transcribir.js';
+
+export { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
 
 const execFileAsync = promisify(execFile);
 const LIMITE_CUERPO_BYTES = 90 * 1024 * 1024;
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 export const RUTA_MANIFIESTO_DEV = '/.well-known/mesa-qa.json';
 export const PREFIJO_MIDDLEWARE_DEV = '/__mesa-qa';
 const PATRON_ORIGEN_EXTENSION = /^(chrome-extension|moz-extension):\/\/([a-z0-9-]+)$/i;
@@ -254,57 +256,35 @@ function convertirAInfoProyecto(
   };
 }
 
+export interface MonitorGh {
+  estado: () => boolean | undefined;
+  refrescar: () => void;
+}
+
 /**
- * Autodetecta la configuración de un proyecto a partir de su repositorio local:
- * 1) `.mesa-qa.json` en la raíz del repo.
- * 2) Entrada coincidente en `~/.mesa-qa/config.json`.
- * 3) Remote `origin` de git (`github.com/dueno/repo`) como fallback agnóstico.
+ * Monitor no bloqueante de `gh auth status` compartido entre `/salud` y el
+ * manifiesto de Vite. Evita que las peticiones esperen 1–3 s de red y
+ * devuelve `undefined` mientras no concluye la primera comprobación.
  */
-export async function autodetectarProyectoDesdeRepo(
-  rutaRepo: string,
-  override?: Partial<ProyectoQa>,
-): Promise<ProyectoQa> {
-  const local = cargarConfigLocalDeRepo(rutaRepo);
-  if (local) return { ...local, ...override };
-
-  const global = cargarConfig();
-  const porRuta = global.proyectos.find((p) => p.rutaLocal === rutaRepo);
-  if (porRuta) return { ...porRuta, ...override };
-
-  let repoGithub: string | undefined;
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', rutaRepo, 'remote', 'get-url', 'origin'], {
-      timeout: 3000,
-    });
-    const m = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\s*$/.exec(stdout.trim());
-    if (m?.[1]) repoGithub = m[1];
-  } catch {
-    // Repo sin remoto GitHub.
-  }
-
-  const nombreCarpeta = basename(rutaRepo) || 'proyecto';
-  const id = override?.id ?? nombreCarpeta.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
-
+export function crearMonitorGh(verificar: () => Promise<boolean> = ghDisponible): MonitorGh {
+  let ultimoEstado: boolean | undefined;
+  let revisando = false;
   return {
-    id,
-    nombre: override?.nombre ?? nombreCarpeta,
-    rutaLocal: rutaRepo,
-    origenes: override?.origenes ?? ['http://localhost:5173', 'http://localhost:3000'],
-    cabecerasContexto: override?.cabecerasContexto ?? [],
-    destino:
-      override?.destino ??
-      (repoGithub
-        ? {
-            tipo: 'github',
-            repo: repoGithub,
-            etiqueta: 'qa:entrada',
-            mediaRelease: '_qa-media',
-          }
-        : {
-            tipo: 'local',
-            carpeta: join(rutaRepo, '.ai-workspace', 'qa'),
-          }),
-    respaldoLocal: override?.respaldoLocal ?? join(rutaRepo, '.ai-workspace', 'qa'),
+    estado: () => ultimoEstado,
+    refrescar: () => {
+      if (revisando) return;
+      revisando = true;
+      void verificar()
+        .then((disponible) => {
+          ultimoEstado = disponible;
+        })
+        .catch(() => {
+          ultimoEstado = false;
+        })
+        .finally(() => {
+          revisando = false;
+        });
+    },
   };
 }
 
@@ -314,12 +294,15 @@ export interface OpcionesServidor {
   modo?: 'global' | 'middleware';
   obtenerConfig?: () => ConfigMesaQa;
   publicarGithub?: typeof publicarEnGithub;
+  monitorGh?: MonitorGh;
 }
 
 export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
   const modo = opciones.modo ?? 'global';
   const obtenerConfig = opciones.obtenerConfig ?? (() => cargarConfig());
   const subirAGithub = opciones.publicarGithub ?? publicarEnGithub;
+  const monitorGh = opciones.monitorGh ?? crearMonitorGh();
+  monitorGh.refrescar();
 
   return async function manejar(
     req: IncomingMessage,
@@ -367,12 +350,13 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
     }
 
     if (metodo === 'GET' && ruta === '/salud') {
-      const [ffmpeg, gh] = await Promise.all([ffmpegDisponible(), ghDisponible()]);
+      const ffmpeg = await ffmpegDisponible();
+      monitorGh.refrescar();
       const cuerpo: EstadoServidor & { transcripcion: string } = {
         ok: true,
         version: VERSION,
         ffmpeg,
-        gh,
+        gh: monitorGh.estado(),
         transcripcion: proveedorTranscripcionDisponible(),
         proyectos: config.proyectos.map((p) => ({
           id: p.id,
@@ -612,6 +596,7 @@ export interface OpcionesMiddlewareDev {
   proyecto?: Partial<ProyectoQa>;
   framework?: string;
   publicarGithub?: typeof publicarEnGithub;
+  monitorGh?: MonitorGh;
 }
 
 /**
@@ -621,20 +606,8 @@ export interface OpcionesMiddlewareDev {
  */
 export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
   let cacheProyecto: ProyectoQa | undefined;
-
-  // La extensión espera 700 ms el manifiesto y `gh auth status` sale a la red: si se
-  // esperara aquí, creería que no hay paquete dev. Se entrega lo último que se supo.
-  let ghAutenticado: boolean | undefined;
-  let revisandoGh = false;
-  function revisarGh(): void {
-    if (revisandoGh) return;
-    revisandoGh = true;
-    void ghDisponible().then((disponible) => {
-      ghAutenticado = disponible;
-      revisandoGh = false;
-    });
-  }
-  revisarGh();
+  const monitorGh = opciones.monitorGh ?? crearMonitorGh();
+  monitorGh.refrescar();
 
   async function resolver(): Promise<ConfigMesaQa> {
     if (!cacheProyecto) {
@@ -659,6 +632,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       proyectos: cacheProyecto ? [cacheProyecto] : [],
     }),
     publicarGithub: opciones.publicarGithub,
+    monitorGh,
   });
 
   return function middlewareMesaQa(
@@ -693,14 +667,14 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
             return;
           }
           const proyecto = config.proyectos[0];
-          revisarGh();
+          monitorGh.refrescar();
           const manifiesto: ManifiestoProyectoDev = {
             version: VERSION,
             proyecto: convertirAInfoProyecto(proyecto, '', config),
             endpointBase: PREFIJO_MIDDLEWARE_DEV,
             fuente: 'paquete-dev',
             framework: opciones.framework,
-            ghAutenticado,
+            ghAutenticado: monitorGh.estado(),
             transcripcionDisponible: proveedorTranscripcionDisponible(),
           };
           responderJson(res, 200, manifiesto, acceso.origenCors);
