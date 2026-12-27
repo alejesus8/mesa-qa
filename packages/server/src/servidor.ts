@@ -622,6 +622,20 @@ export interface OpcionesMiddlewareDev {
 export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
   let cacheProyecto: ProyectoQa | undefined;
 
+  // La extensión espera 700 ms el manifiesto y `gh auth status` sale a la red: si se
+  // esperara aquí, creería que no hay paquete dev. Se entrega lo último que se supo.
+  let ghAutenticado: boolean | undefined;
+  let revisandoGh = false;
+  function revisarGh(): void {
+    if (revisandoGh) return;
+    revisandoGh = true;
+    void ghDisponible().then((disponible) => {
+      ghAutenticado = disponible;
+      revisandoGh = false;
+    });
+  }
+  revisarGh();
+
   async function resolver(): Promise<ConfigMesaQa> {
     if (!cacheProyecto) {
       cacheProyecto = await autodetectarProyectoDesdeRepo(opciones.rutaRepo, opciones.proyecto);
@@ -679,14 +693,14 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
             return;
           }
           const proyecto = config.proyectos[0];
-          const gh = await ghDisponible();
+          revisarGh();
           const manifiesto: ManifiestoProyectoDev = {
             version: VERSION,
             proyecto: convertirAInfoProyecto(proyecto, '', config),
             endpointBase: PREFIJO_MIDDLEWARE_DEV,
             fuente: 'paquete-dev',
             framework: opciones.framework,
-            ghAutenticado: gh,
+            ghAutenticado,
             transcripcionDisponible: proveedorTranscripcionDisponible(),
           };
           responderJson(res, 200, manifiesto, acceso.origenCors);
