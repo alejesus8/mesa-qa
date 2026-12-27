@@ -1,9 +1,11 @@
-import type {
-  ElementoSenalado,
-  EventoTelemetria,
-  InfoProyecto,
-  MarcaDeVoz,
-  RectElemento,
+import {
+  debeUsarReconocimientoNavegador,
+  mensajeAvisoPrivacidadVoz,
+  type ElementoSenalado,
+  type EventoTelemetria,
+  type InfoProyecto,
+  type MarcaDeVoz,
+  type RectElemento,
 } from '@mesa-qa/shared';
 import {
   elementoBajoPunto,
@@ -50,6 +52,14 @@ export async function iniciarSenalarYHablar(opciones: {
   alTerminar: () => void;
 }): Promise<SesionVozActiva | null> {
   const { shadow, telemetria, proyecto } = opciones;
+  const politicaTranscripcion = proyecto?.transcripcion ?? 'local';
+
+  // Aviso explícito de privacidad antes de capturar micrófono o enviar audio fuera del PC.
+  const confirmado = await confirmarPrivacidadVoz(shadow, politicaTranscripcion);
+  if (!confirmado) {
+    opciones.alTerminar();
+    return null;
+  }
 
   const inicio = (await chrome.runtime.sendMessage({ tipo: 'INICIAR_GRABACION_VOZ' })) as {
     ok: boolean;
@@ -313,11 +323,20 @@ export async function iniciarSenalarYHablar(opciones: {
     }
   }, 450);
 
-  // Subtítulos instantáneos en el navegador (`es-CO`) con autoreinicio
-  const SpeechCtor = (window as unknown as Record<string, new () => SpeechRecognitionLike>).webkitSpeechRecognition
-    ?? (window as unknown as Record<string, new () => SpeechRecognitionLike>).SpeechRecognition;
+  // Subtítulos instantáneos en el navegador (`es-CO`) SOLO si el proyecto autorizó `transcripcion: "externa"`.
+  // En Chrome, `webkitSpeechRecognition` envía el audio a Google.
+  const usarReconocimientoNavegador = debeUsarReconocimientoNavegador(politicaTranscripcion);
+  const SpeechCtor = usarReconocimientoNavegador
+    ? ((window as unknown as Record<string, new () => SpeechRecognitionLike>).webkitSpeechRecognition
+        ?? (window as unknown as Record<string, new () => SpeechRecognitionLike>).SpeechRecognition)
+    : undefined;
   let recognition: SpeechRecognitionLike | null = null;
-  if (SpeechCtor) {
+  if (!usarReconocimientoNavegador) {
+    subtitulo.textContent =
+      politicaTranscripcion === 'ninguna'
+        ? 'Grabando video + audio local (transcripción desactivada por política del proyecto).'
+        : 'Grabando video + audio local (sin enviar voz a Google; solo Whisper local si está configurado).';
+  } else if (SpeechCtor) {
     recognition = new SpeechCtor();
     recognition.lang = 'es-CO';
     recognition.continuous = true;
@@ -416,6 +435,39 @@ export async function iniciarSenalarYHablar(opciones: {
   btnParar.addEventListener('click', () => void detener());
 
   return { detener };
+}
+
+function confirmarPrivacidadVoz(
+  shadow: ShadowRoot,
+  politica: InfoProyecto['transcripcion'],
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const overlay = crearElemento('div', 'overlay');
+    overlay.style.cssText =
+      'display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(17,24,39,0.72);';
+    const tarjeta = crearElemento('div', 'panel-lateral');
+    tarjeta.style.cssText =
+      'max-width:440px;width:100%;border-radius:14px;border:1px solid #374151;background:#111827;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.55);';
+    const titulo = crearElemento('h3', undefined, 'Aviso de privacidad antes de grabar voz');
+    titulo.style.cssText = 'margin:0 0 10px;font-size:15px;color:#f9fafb;';
+    const cuerpo = crearElemento('p', undefined, mensajeAvisoPrivacidadVoz(politica));
+    cuerpo.style.cssText = 'margin:0 0 16px;font-size:13px;line-height:1.5;color:#d1d5db;';
+    const botones = crearElemento('div', 'grupo');
+    botones.style.cssText = 'justify-content:flex-end;';
+    const btnCancelar = crearElemento('button', 'btn', 'Cancelar');
+    const btnAceptar = crearElemento('button', 'btn primario', 'Entendido, iniciar grabación');
+    botones.append(btnCancelar, btnAceptar);
+    tarjeta.append(titulo, cuerpo, botones);
+    overlay.appendChild(tarjeta);
+    shadow.appendChild(overlay);
+
+    const cerrar = (valor: boolean) => {
+      overlay.remove();
+      resolve(valor);
+    };
+    btnCancelar.addEventListener('click', () => cerrar(false));
+    btnAceptar.addEventListener('click', () => cerrar(true));
+  });
 }
 
 function abrirRevisionVoz(args: {

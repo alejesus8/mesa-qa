@@ -10,14 +10,39 @@ export interface SegmentoReplay {
   base64: string;
 }
 
+export type PoliticaTranscripcion = 'local' | 'externa' | 'ninguna';
+
 export interface InfoProyecto {
   id: string;
   nombre: string;
   origenPermitido: boolean;
   cabecerasContexto: string[];
+  transcripcion?: PoliticaTranscripcion;
   destinoTipo: 'github' | 'local';
   repo?: string;
   columna?: string;
+}
+
+/**
+ * El reconocimiento en vivo del navegador (`webkitSpeechRecognition`) envía el
+ * audio a Google en Chrome. Solo se habilita con permiso explícito (`externa`).
+ */
+export function debeUsarReconocimientoNavegador(
+  politica: PoliticaTranscripcion = 'local',
+): boolean {
+  return politica === 'externa';
+}
+
+export function mensajeAvisoPrivacidadVoz(
+  politica: PoliticaTranscripcion = 'local',
+): string {
+  if (politica === 'externa') {
+    return 'Este proyecto tiene transcripción "externa" habilitada. En Chrome, el reconocimiento de voz en vivo envía el audio a Google, y si el servidor tiene llaves de Groq, Gemini u OpenAI configuradas también podrá enviar el audio a esos servicios externos. No grabes datos reales ni sensibles.';
+  }
+  if (politica === 'ninguna') {
+    return 'Este proyecto tiene transcripción "ninguna". No se enviará audio a Google ni a servicios externos, y el servidor no transcribirá la grabación. Solo se guardará el video/audio local para revisión manual. No grabes datos reales ni sensibles.';
+  }
+  return 'Este proyecto usa transcripción "local". No se enviará audio a Google (el reconocimiento en vivo del navegador queda desactivado) ni se usarán llaves de Groq, Gemini u OpenAI aunque existan en el entorno; solo se usará Whisper local si está configurado. No grabes datos reales ni sensibles.';
 }
 
 export interface ManifiestoProyectoDev {

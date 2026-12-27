@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ReporteDeQa, SolicitudReportar } from '@mesa-qa/shared';
+import type { PoliticaTranscripcion, ReporteDeQa, SolicitudReportar } from '@mesa-qa/shared';
 import { formatearIssueMarkdown } from '../formatear-issue.js';
 import { extraerFotogramasClave } from '../procesar-video.js';
 import {
@@ -25,6 +25,7 @@ function decodificarDataUrlOBase64(entrada: string): Buffer {
 export async function guardarReporteLocal(
   carpetaBase: string,
   solicitud: SolicitudReportar,
+  opciones: { politicaTranscripcion?: PoliticaTranscripcion } = {},
 ): Promise<ResultadoGuardadoLocal> {
   const fecha = solicitud.reporte.creadoEn.slice(0, 10) || new Date().toISOString().slice(0, 10);
   const idSeguro = solicitud.reporte.id.replace(/[^a-zA-Z0-9_-]/g, '-');
@@ -71,7 +72,10 @@ export async function guardarReporteLocal(
       if (tieneAudio) {
         adjuntos.audioOgg = rutaAudioOgg;
         archivosBinarios.push(rutaAudioOgg);
-        const trans = await transcribirAudioGratuito(rutaAudioOgg);
+        const trans = await transcribirAudioGratuito(
+          rutaAudioOgg,
+          opciones.politicaTranscripcion ?? 'local',
+        );
         if (trans.segmentos.length > 0) {
           const inicioBase = solicitud.reporte.inicioGrabacionMs ?? Date.parse(solicitud.reporte.creadoEn);
           marcasDeVozFinales = alinearMarcasConSenales(

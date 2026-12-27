@@ -29,6 +29,7 @@ export const esquemaProyecto = z.object({
   origenes: z.array(z.string().url()).min(1),
   respaldoLocal: z.string().optional(),
   cabecerasContexto: z.array(z.string()).default([]),
+  transcripcion: z.enum(['local', 'externa', 'ninguna']).default('local'),
   destino: z.discriminatedUnion('tipo', [esquemaDestinoGithub, esquemaDestinoLocal]),
 });
 export type ProyectoQa = z.infer<typeof esquemaProyecto>;
@@ -150,6 +151,7 @@ export interface CambiosInitProyecto {
   origenes?: string[];
   respaldoLocal?: string;
   cabecerasContexto?: string[];
+  transcripcion?: 'local' | 'externa' | 'ninguna';
   destino?:
     | {
         tipo: 'github';
@@ -201,6 +203,7 @@ export function combinarProyectoConExistente(
     entrada.cabecerasContexto !== undefined
       ? entrada.cabecerasContexto
       : existente?.cabecerasContexto ?? [];
+  const transcripcion = entrada.transcripcion ?? existente?.transcripcion ?? 'local';
 
   let destino: ProyectoQa['destino'];
   if (!entrada.destino) {
@@ -243,6 +246,7 @@ export function combinarProyectoConExistente(
     origenes,
     ...(respaldoLocal !== undefined ? { respaldoLocal } : {}),
     cabecerasContexto,
+    transcripcion,
     destino,
   });
 
@@ -255,6 +259,7 @@ export function combinarProyectoConExistente(
     registrarSiCambio(cambios, 'origenes', existente.origenes, proyecto.origenes);
     registrarSiCambio(cambios, 'respaldoLocal', existente.respaldoLocal, proyecto.respaldoLocal);
     registrarSiCambio(cambios, 'cabecerasContexto', existente.cabecerasContexto, proyecto.cabecerasContexto);
+    registrarSiCambio(cambios, 'transcripcion', existente.transcripcion, proyecto.transcripcion);
     registrarSiCambio(cambios, 'destino', existente.destino, proyecto.destino);
   }
 

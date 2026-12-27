@@ -109,8 +109,8 @@ Sirve para **cualquier** web (React, Vue, Svelte → Nivel 2 automático; Angula
     --repo "<dueno>/<repo>" \
     --ruta "$(pwd)"
   ```
-  Si el proyecto usa GitHub Projects v2, añade también:
-  `--project-owner "<owner>" --project-number "<N>" --columna "Bandeja QA"`.
+   Si usa GitHub Projects v2, añade también `--project-owner`, `--project-number` y `--columna "Bandeja QA"`.
+   **Privacidad de voz:** por defecto se registra con `transcripcion: "local"` (sin enviar audio a Google ni usar llaves externas aunque estén en el entorno). Solo pasa `--transcripcion externa` si el usuario autorizó explícitamente enviar voz a terceros, o `--transcripcion ninguna` para desactivar toda transcripción.
   Si el proyecto tiene cabeceras de contexto no sensibles, añade `--cabecera "x-tenant-id"`.
 
 - **Si NO usa GitHub o `gh` no está autenticado:**
@@ -145,6 +145,9 @@ Este comando:
 ## Paso 5: Integrarte a ti mismo (el agente de IA que está ejecutando esto)
 
 Ejecuta el bloque que corresponda a tu ecosistema:
+
+- Si el repositorio genera `.claude/skills` desde otra fuente, o si no quieres que una copia global pise las reglas del proyecto, usa `--solo-proyecto` o `--destino <carpeta>`.
+- Si el proyecto tiene reglas propias de triaje (etiquetas, carpeta temporal ignorada por git, quién cierra Issues), créalas en `.mesa-qa/triaje.md`: **ese archivo manda sobre la skill global**.
 
 ### Si eres **Google (Antigravity / Gemini CLI)**
 1. Instala la skill `triaje-qa`:

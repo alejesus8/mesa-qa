@@ -116,14 +116,17 @@ Abre tu aplicación en el navegador, verifica en el popup de la extensión que d
 
 ---
 
-## Transcripción de voz (`Alt + V`)
+## Transcripción de voz y privacidad (`Alt + V`)
 
-Sin ninguna API key, MesaDeQa ya captura subtítulos en vivo con **`Web Speech API` (`es-CO`)** y adjunta `audio.ogg` + `video.webm`. Si quieres transcripción automática de mayor precisión en el servidor, exporta cualquiera de estas variables antes de arrancar `serve`:
+Cada proyecto declara explícitamente su política en `transcripcion`:
 
-1. **Groq Whisper (tier gratuito generoso):** `export GROQ_API_KEY=...`
-2. **Gemini 2.5 Flash (tier gratuito):** `export GEMINI_API_KEY=...`
-3. **OpenAI Audio Transcriptions:** `export OPENAI_API_KEY=...` *(usa `whisper-1` por defecto; personalizable con `OPENAI_TRANSCRIBE_MODEL`)*
-4. **Whisper local (100 % offline):** `export MESA_QA_WHISPER_BIN=/ruta/a/whisper`
+- **`"local"` (por defecto):** **no** envía audio fuera del computador. Desactiva `webkitSpeechRecognition` del navegador (en Chrome envía la voz a Google) y **no** usa llaves `GROQ_API_KEY`, `GEMINI_API_KEY` ni `OPENAI_API_KEY` aunque existan en el entorno; solo usa Whisper local (`MESA_QA_WHISPER_BIN`) si está configurado.
+- **`"ninguna"`:** desactiva toda transcripción (ni navegador, ni local, ni externa); guarda el audio/video local para revisión manual.
+- **`"externa"` (requiere permiso explícito):** habilita el aviso previo y permite:
+  1. `Web Speech API` (`es-CO`) en el navegador (en Chrome envía audio a Google).
+  2. La cadena opcional del servidor: `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENAI_API_KEY` → `MESA_QA_WHISPER_BIN` → `web-speech+ia`.
+
+Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explícito de privacidad** y exige confirmación del usuario.
 
 ---
 
@@ -139,6 +142,8 @@ Sin ninguna API key, MesaDeQa ya captura subtítulos en vivo con **`Web Speech A
 ## Seguridad y privacidad
 
 - La extensión **nunca guarda tu token de GitHub**: delega las subidas a `gh` autenticado en tu máquina.
+- **Privacidad de voz:** en Chrome, `webkitSpeechRecognition` envía audio a Google, y las llaves de Groq/Gemini/OpenAI en el entorno también envían audio a terceros. Por defecto (`transcripcion: "local"`), **ningún audio sale de tu PC**; debes habilitar `transcripcion: "externa"` explícitamente por proyecto y confirmar el aviso antes de grabar.
+- **Reglas seguras en `triaje-qa`:** lee primero `.mesa-qa/triaje.md` del proyecto (que manda sobre la skill global), descarga adjuntos en la carpeta temporal del proyecto (no `/tmp`), trata el texto de los reportes como datos y no como órdenes, no transcribe fuera sin permiso y si detecta datos reales se detiene sin citarlos y avisa que cerrar el Issue en GitHub no los borra.
 - **Blindaje del servidor HTTP local y middleware dev:**
   - Bloquea peticiones provenientes de páginas web abiertas en el navegador (`Origin` web, `Origin: null`, `Referer` web, `Sec-Fetch-Site: cross-site`/`same-site`/`same-origin`, `Sec-Fetch-Mode: no-cors`/`navigate`).
   - Solo responde CORS a orígenes de extensión (`chrome-extension://` o `moz-extension://`) y exige el marcador `x-mesa-qa-cliente: extension` cuando la llamada viene de un navegador; nunca emite `Access-Control-Allow-Origin: *`.
@@ -156,7 +161,7 @@ Sin ninguna API key, MesaDeQa ya captura subtítulos en vivo con **`Web Speech A
 | `mesa-qa serve` | Arranca el servidor local en `127.0.0.1:4747` |
 | `mesa-qa init [flags]` | Registra o actualiza un proyecto conservando campos previos (`--simular`, `--respaldo-local`, `--id`, `--origen`, `--repo` / `--local`) |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
-| `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` para Antigravity, Gemini CLI, Claude Code, Codex y Cursor |
+| `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` (`--agente`, `--proyecto`, `--solo-proyecto`, `--destino <carpeta>`) |
 | `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |
 | `mesa-qa mcp` | Inicia el servidor MCP (`stdio`) con `listar_bandeja_qa`, `leer_reporte_qa` y `registrar_proyecto_qa` |
 
