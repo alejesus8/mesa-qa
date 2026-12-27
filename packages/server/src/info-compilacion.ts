@@ -10,8 +10,8 @@ export interface InfoCompilacion {
 
 let cacheInfo: InfoCompilacion | undefined;
 
-export function obtenerInfoCompilacion(): InfoCompilacion {
-  if (cacheInfo) return cacheInfo;
+export function obtenerInfoCompilacion(opciones: { sinCache?: boolean } = {}): InfoCompilacion {
+  if (cacheInfo && !opciones.sinCache) return cacheInfo;
   const dirActual = dirname(fileURLToPath(import.meta.url));
   const buildInfoPath = join(dirActual, 'build-info.json');
 

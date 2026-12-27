@@ -5,6 +5,7 @@ export * from './resolver-repo.js';
 export * from './diagnostico.js';
 export * from './probar.js';
 export * from './instalar.js';
+export * from './actualizar.js';
 export * from './servidor.js';
 export * from './procesar-video.js';
 export * from './transcribir.js';

@@ -31,6 +31,7 @@
     "diagnostico": "node packages/server/dist/cli.js diagnostico",
     "probar": "node packages/server/dist/cli.js probar",
     "instalar": "node packages/server/dist/cli.js instalar",
+    "actualizar": "node packages/server/dist/cli.js actualizar",
     "extension": "node packages/server/dist/cli.js extension"
   },
   "pnpm": {

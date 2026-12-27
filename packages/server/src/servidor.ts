@@ -625,6 +625,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto.id,
       extensionesPermitidas: [],
+      skillsInstaladas: [],
       proyectos: [cacheProyecto],
     };
   }
@@ -636,6 +637,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto?.id,
       extensionesPermitidas: [],
+      skillsInstaladas: [],
       proyectos: cacheProyecto ? [cacheProyecto] : [],
     }),
     publicarGithub: opciones.publicarGithub,

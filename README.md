@@ -25,6 +25,35 @@ Instala MesaDeQa aquí siguiendo https://raw.githubusercontent.com/alejesus8/mes
 
 ---
 
+## Cómo actualizar MesaDeQa
+
+Con **cada versión o cambio nuevo**, no repitas la instalación manual. Elige una de estas dos opciones:
+
+### Opción 1 — Que tu IA se encargue de todo (1 prompt)
+
+```text
+Actualiza MesaDeQa y este proyecto siguiendo https://raw.githubusercontent.com/alejesus8/mesa-qa/main/ACTUALIZAR-CON-IA.md
+```
+
+### Opción 2 — Un solo comando en terminal
+
+```bash
+node ~/.mesa-qa-app/packages/server/dist/cli.js actualizar
+```
+
+*(Usa `--simular` para ver qué cambiaría sin tocar nada, o `--json` para agentes.)*
+
+El comando verifica que `~/.mesa-qa-app` no tenga cambios locales sin guardar, corre `git pull --ff-only`, `pnpm install` y `pnpm build`, vuelve a copiar la extensión si registraste una ruta (p. ej. WSL → Windows), refresca solo tus skills `triaje-qa` ya instaladas (sin pisar tu configuración ni `.mesa-qa/triaje.md`) y avisa si tu proyecto necesita alguna migración (como envolver `mesaDeQa()` en `try/catch`).
+
+> **Nota para instalaciones anteriores a `v0.4.0`:** si tu copia aún no tiene el subcomando `actualizar`, ejecuta una única vez:
+> `git -C ~/.mesa-qa-app pull --ff-only && pnpm --dir ~/.mesa-qa-app install && pnpm --dir ~/.mesa-qa-app build`
+
+Después solo quedan dos pasos rápidos en el navegador/terminal cuando aplique:
+1. En `chrome://extensions` (o `edge://extensions`), haz clic en **Recargar (↻)** sobre **MesaDeQa**.
+2. Reinicia `pnpm dev` (o `mesa-qa serve`).
+
+---
+
 ## Dos modos combinables
 
 - **Si tu proyecto usa Vite (recomendado):** usa el **complemento de Vite (Nivel 3)** con carga condicional en `vite.config.*` — basta con `pnpm dev` / `npm run dev` (sin otro servidor) y te da `archivo.tsx:línea:Componente`. No escribe rutas locales en `package.json`, así que no rompe CI ni otros equipos (mientras `@mesa-qa/vite` se publica en npm).
@@ -169,6 +198,7 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 | `mesa-qa diagnostico [--json]` | Revisa Node, `ffmpeg`, `gh`, proyecto, tablero, complemento Vite, extensión y versiones con causa y arreglo |
 | `mesa-qa probar [--simular \| --real]` | Recorre todo el flujo sin ensuciar el tablero (o crea un Issue marcado como prueba con `--real` y ofrece borrarlo) |
 | `mesa-qa instalar [--json] [--aplicar]` | Detecta el entorno, propone un plan (Vite vs servidor global) y aplica pasos seguros |
+| `mesa-qa actualizar [--simular] [--json]` | Actualiza MesaDeQa (`pull`, `install`, `build`, copia de extensión, skills existentes y avisos de migración) |
 | `mesa-qa extension --copiar-a <ruta>` | Copia la extensión (convierte rutas Windows en WSL) y avisa si quedó desactualizada |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
 | `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` (`--agente`, `--proyecto`, `--solo-proyecto`, `--destino <carpeta>`) |
@@ -187,6 +217,7 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 - `packages/extension`: extensión Manifest V3 (Vanilla TS + Shadow DOM + Offscreen Document).
 - `skills/triaje-qa/SKILL.md`: skill agnóstica de triaje.
 - `INSTALAR-CON-IA.md`: protocolo de autoinstalación para agentes de IA.
+- `ACTUALIZAR-CON-IA.md`: protocolo de actualización en 1 orden para agentes de IA.
 
 ## Licencia
 

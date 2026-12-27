@@ -48,6 +48,7 @@ export const esquemaConfigMesaQa = z.object({
       copiadoEn: z.string().min(1),
     })
     .optional(),
+  skillsInstaladas: z.array(z.string().min(1)).default([]),
   proyectos: z.array(esquemaProyecto).default([]),
 });
 export type ConfigMesaQa = z.infer<typeof esquemaConfigMesaQa>;

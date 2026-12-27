@@ -254,3 +254,4 @@ Entrega al usuario un resumen corto y claro con:
    - `Alt + M`: **Maqueta en Vivo** (mueve/oculta/edita sobre clon seguro del DOM y genera Antes/Después + diff).
    - `Alt + V`: **Señalar y Hablar** (video + voz + puntos `① ② ③` + áreas `▭` + láser).
 5. **Cómo procesar los reportes contigo:** decirte **"Procesa la Bandeja QA"**.
+6. **Cómo actualizar MesaDeQa en el futuro:** ejecutar `node ~/.mesa-qa-app/packages/server/dist/cli.js actualizar` o pedirte seguir [ACTUALIZAR-CON-IA.md](./ACTUALIZAR-CON-IA.md).

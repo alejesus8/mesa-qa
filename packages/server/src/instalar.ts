@@ -11,6 +11,7 @@ import { ghDisponible, prepararRepoGithub } from './destinos/github.js';
 import { copiarExtensionA, esEntornoWsl } from './extension-cli.js';
 import {
   instalarSkillEnDestino,
+  registrarRutasSkillEnConfig,
   TODOS_LOS_AGENTES,
   type AgenteDestino,
 } from './instalar-skill.js';
@@ -252,6 +253,10 @@ export async function ejecutarInstalar(opciones: OpcionesInstalar = {}): Promise
     soloProyecto: opciones.soloProyecto,
     destinoPersonalizado: opciones.destinoSkill,
   });
+  registrarRutasSkillEnConfig(
+    instalados.map((i) => i.ruta),
+    rutaConfig,
+  );
   accionesRealizadas.push(`Skill triaje-qa instalada en ${instalados.length} ruta(s).`);
 
   // 4) Copiar extensión si se pasó destino.

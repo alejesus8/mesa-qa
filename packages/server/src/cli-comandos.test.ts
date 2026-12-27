@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ejecutarActualizar } from './actualizar.js';
 import { ejecutarDiagnostico } from './diagnostico.js';
 import { copiarExtensionA, evaluarCopiaExtension, normalizarRutaWsl } from './extension-cli.js';
 import { ejecutarInstalar } from './instalar.js';
+import { refrescarSkillsExistentes } from './instalar-skill.js';
 import { ejecutarPruebaQa } from './probar.js';
 import { iniciarServidorMesaQa } from './servidor.js';
 
@@ -190,6 +192,7 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
         puerto: 4747,
         carpetaPorDefecto: crearTempDir(),
         extensionesPermitidas: [],
+        skillsInstaladas: [],
         proyectos: [],
       }),
     });
@@ -203,5 +206,139 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('mesa-qa actualizar y refresco seguro de skills', () => {
+  it('se detiene si el repo de MesaDeQa tiene cambios locales sin guardar', async () => {
+    const base = crearTempDir();
+    const configPath = join(base, 'config.json');
+    const llamados: string[] = [];
+
+    const res = await ejecutarActualizar({
+      rutaProyecto: base,
+      rutaMesaQa: base,
+      rutaConfig: configPath,
+      leerInfo: () => ({ version: '0.4.0', commit: 'aaa1111' }),
+      ejecutarComando: async (cmd, args) => {
+        llamados.push(`${cmd} ${args.join(' ')}`);
+        if (args.includes('status')) return ' M packages/server/src/cli.ts\n';
+        return '';
+      },
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('cambios locales sin guardar');
+    expect(llamados.some((c) => c.includes('pull'))).toBe(false);
+    expect(llamados.some((c) => c.includes('build'))).toBe(false);
+  });
+
+  it('en --simular no ejecuta comandos ni modifica archivos pero reporta avisos de migración', async () => {
+    const base = crearTempDir();
+    const proyecto = join(base, 'mi-app');
+    mkdirSync(proyecto, { recursive: true });
+    writeFileSync(
+      join(proyecto, 'package.json'),
+      JSON.stringify({ devDependencies: { '@mesa-qa/vite': 'file:/ruta/local/packages/vite-plugin' } }),
+      'utf8',
+    );
+    writeFileSync(
+      join(proyecto, 'vite.config.ts'),
+      'export default { plugins: [mesaQaVitePlugin({ raiz: "." })] };\n',
+      'utf8',
+    );
+    const configPath = join(base, 'config.json');
+    const llamados: string[] = [];
+
+    const res = await ejecutarActualizar({
+      rutaProyecto: proyecto,
+      rutaMesaQa: base,
+      rutaConfig: configPath,
+      simular: true,
+      leerInfo: () => ({ version: '0.4.0', commit: 'aaa1111' }),
+      ejecutarComando: async (cmd, args) => {
+        llamados.push(`${cmd} ${args.join(' ')}`);
+        return '';
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.simulado).toBe(true);
+    expect(res.accionesEjecutadas).toHaveLength(0);
+    expect(res.accionesPlaneadas.some((a) => a.includes('git'))).toBe(true);
+    expect(res.avisosMigracion).toHaveLength(2);
+    expect(llamados.some((c) => c.includes('pull') || c.includes('build'))).toBe(false);
+  });
+
+  it('ejecuta pull, install, build, actualiza extensión registrada y solo skills existentes', async () => {
+    const base = crearTempDir();
+    const distFake = join(base, 'dist');
+    const copiaWin = join(base, 'ext-win');
+    const homeFake = join(base, 'home');
+    const skillExistente = join(homeFake, '.claude', 'skills', 'triaje-qa', 'SKILL.md');
+    const skillInexistente = join(homeFake, '.codex', 'skills', 'triaje-qa', 'SKILL.md');
+    const configPath = join(base, 'config.json');
+
+    mkdirSync(distFake, { recursive: true });
+    writeFileSync(join(distFake, 'manifest.json'), JSON.stringify({ version: '0.4.0' }), 'utf8');
+    mkdirSync(join(homeFake, '.claude', 'skills', 'triaje-qa'), { recursive: true });
+    writeFileSync(skillExistente, 'version vieja', 'utf8');
+
+    copiarExtensionA(copiaWin, {
+      rutaDist: distFake,
+      rutaConfig: configPath,
+      version: '0.3.0',
+      commit: 'aaa1111',
+      wsl: false,
+    });
+
+    let lectura = 0;
+    const llamados: string[] = [];
+    const res = await ejecutarActualizar({
+      rutaProyecto: base,
+      rutaMesaQa: base,
+      rutaConfig: configPath,
+      rutaDistExtension: distFake,
+      homeDir: homeFake,
+      leerInfo: () => {
+        lectura += 1;
+        return lectura === 1
+          ? { version: '0.3.0', commit: 'aaa1111' }
+          : { version: '0.4.0', commit: 'bbb2222' };
+      },
+      ejecutarComando: async (cmd, args) => {
+        llamados.push(`${cmd} ${args.join(' ')}`);
+        return '';
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.antes.version).toBe('0.3.0');
+    expect(res.despues.version).toBe('0.4.0');
+    expect(llamados.some((c) => c.includes('pull --ff-only'))).toBe(true);
+    expect(llamados.some((c) => c.includes('install'))).toBe(true);
+    expect(llamados.some((c) => c.includes('build'))).toBe(true);
+    expect(res.extensionActualizada).toBe(copiaWin);
+    const meta = JSON.parse(readFileSync(join(copiaWin, '.mesa-qa-copia.json'), 'utf8')) as {
+      version: string;
+      commit: string;
+    };
+    expect(meta.version).toBe('0.4.0');
+    expect(meta.commit).toBe('bbb2222');
+    expect(res.skillsActualizadas).toEqual([skillExistente]);
+    expect(existsSync(skillInexistente)).toBe(false);
+    expect(readFileSync(skillExistente, 'utf8')).toContain('.mesa-qa/triaje.md');
+    expect(res.pasosManuales.some((p) => p.includes('Recargar'))).toBe(true);
+
+    // También probar refrescarSkillsExistentes con rutas explícitas (.mdc de Cursor)
+    const mdcPath = join(base, 'triaje-qa.mdc');
+    writeFileSync(mdcPath, 'vieja', 'utf8');
+    const actualizadas = refrescarSkillsExistentes({
+      rutasRegistradas: [mdcPath, join(base, 'no-existe.md')],
+      contenidoSkill: '---\nname: triaje-qa\ndescription: demo\n---\n\n# Nueva\n',
+    });
+    expect(actualizadas).toEqual([mdcPath]);
+    expect(readFileSync(mdcPath, 'utf8')).toContain('alwaysApply: false');
+    expect(readFileSync(mdcPath, 'utf8')).toContain('# Nueva');
   });
 });

@@ -13,6 +13,7 @@ import {
   type DiferenciaCampo,
   type ProyectoQa,
 } from './config.js';
+import { ejecutarActualizar } from './actualizar.js';
 import { prepararRepoGithub } from './destinos/github.js';
 import { ejecutarDiagnostico } from './diagnostico.js';
 import { copiarExtensionA, evaluarCopiaExtension } from './extension-cli.js';
@@ -20,6 +21,7 @@ import { obtenerInfoCompilacion } from './info-compilacion.js';
 import { ejecutarInstalar } from './instalar.js';
 import {
   instalarSkillEnDestino,
+  registrarRutasSkillEnConfig,
   TODOS_LOS_AGENTES,
   type AgenteDestino,
 } from './instalar-skill.js';
@@ -341,6 +343,7 @@ function comandoInstalarSkill(argv: readonly string[]): void {
     soloProyecto,
     destinoPersonalizado,
   });
+  registrarRutasSkillEnConfig(instalados.map((i) => i.ruta));
   console.log(`Skill triaje-qa instalada (${instalados.length} archivo(s)):`);
   for (const item of instalados) {
     console.log(`- [${item.agente} / ${item.ambito}] ${item.ruta}`);
@@ -458,6 +461,43 @@ async function comandoInstalar(argv: readonly string[]): Promise<void> {
   }
 }
 
+async function comandoActualizar(argv: readonly string[]): Promise<void> {
+  const args = parsearArgs(argv);
+  const res = await ejecutarActualizar({
+    rutaProyecto: primerValor(args, 'ruta'),
+    simular: args.banderas.has('simular'),
+    omitirGit: args.banderas.has('omitir-git'),
+  });
+  if (args.banderas.has('json')) {
+    console.log(JSON.stringify(res, null, 2));
+    if (!res.ok) process.exit(1);
+    return;
+  }
+  if (!res.ok) {
+    console.error(`No se pudo actualizar: ${res.error}`);
+    if (res.arreglo) console.error(`Arreglo: ${res.arreglo}`);
+    process.exit(1);
+  }
+  if (res.simulado) {
+    console.log(`[--simular] MesaDeQa v${res.antes.version} (${res.antes.commit})`);
+    console.log('Acciones planeadas:');
+    for (const a of res.accionesPlaneadas) console.log(`  - ${a}`);
+  } else {
+    console.log(
+      `MesaDeQa actualizado: v${res.antes.version} (${res.antes.commit}) → v${res.despues.version} (${res.despues.commit})`,
+    );
+    for (const a of res.accionesEjecutadas) console.log(`  ✓ ${a}`);
+  }
+  if (res.avisosMigracion.length > 0) {
+    console.log('Avisos de migración en este proyecto:');
+    for (const w of res.avisosMigracion) console.log(`  ! ${w}`);
+  }
+  if (res.pasosManuales.length > 0) {
+    console.log('Pasos manuales:');
+    for (const p of res.pasosManuales) console.log(`  → ${p}`);
+  }
+}
+
 function comandoExtension(argv: readonly string[]): void {
   const args = parsearArgs(argv);
   const copiarA = primerValor(args, 'copiar-a');
@@ -495,6 +535,8 @@ Uso:
   mesa-qa probar [--simular | --real] [--borrar] Verifica el recorrido completo sin ensuciar el tablero
   mesa-qa instalar [--json] [--aplicar]          Detecta el entorno, propone el plan y aplica pasos seguros
     [--agente ...] [--solo-proyecto] [--destino <dir>] [--copiar-extension <ruta>]
+  mesa-qa actualizar [--simular] [--json]        Actualiza MesaDeQa (pull, install, build, extensión y skills)
+    [--ruta <dir>] [--omitir-git]
   mesa-qa extension --copiar-a <ruta> | --estado Copia la extensión (soporta rutas Windows en WSL)
   mesa-qa setup-github [opciones]                Crea etiqueta, Release _qa-media y columna en Project v2
   mesa-qa instalar-skill [opciones]              Instala la skill triaje-qa para tu agente de IA
@@ -576,13 +618,18 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (comando === 'actualizar') {
+    await comandoActualizar(resto);
+    return;
+  }
+
   if (comando === 'extension') {
     comandoExtension(resto);
     return;
   }
 
   console.error(
-    `Comando desconocido: ${comando}. Usa: serve | init | diagnostico | probar | instalar | extension | proyectos | setup-github | instalar-skill | mcp | --version`,
+    `Comando desconocido: ${comando}. Usa: serve | init | diagnostico | probar | instalar | actualizar | extension | proyectos | setup-github | instalar-skill | mcp | --version`,
   );
   process.exit(1);
 }
