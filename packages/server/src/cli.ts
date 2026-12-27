@@ -140,6 +140,18 @@ async function comandoInit(argv: readonly string[]): Promise<void> {
     const respaldoLocal = args.valores.has('respaldo-local')
       ? resolve(primerValor(args, 'respaldo-local') || '')
       : undefined;
+    const transcripcionRaw = primerValor(args, 'transcripcion');
+    if (
+      transcripcionRaw !== undefined &&
+      transcripcionRaw !== 'local' &&
+      transcripcionRaw !== 'externa' &&
+      transcripcionRaw !== 'ninguna'
+    ) {
+      throw new Error(
+        `--transcripcion inválida: "${transcripcionRaw}". Usa: local | externa | ninguna`,
+      );
+    }
+    const transcripcion = transcripcionRaw as 'local' | 'externa' | 'ninguna' | undefined;
 
     const repo = primerValor(args, 'repo');
     const etiqueta = primerValor(args, 'etiqueta');
@@ -190,6 +202,7 @@ async function comandoInit(argv: readonly string[]): Promise<void> {
       ...(origenes && origenes.length > 0 ? { origenes } : {}),
       ...(respaldoLocal ? { respaldoLocal } : {}),
       ...(cabecerasContexto !== undefined ? { cabecerasContexto } : {}),
+      ...(transcripcion ? { transcripcion } : {}),
       ...(destino ? { destino } : {}),
     });
 
@@ -297,6 +310,9 @@ async function comandoSetupGithub(argv: readonly string[]): Promise<void> {
 
 function comandoInstalarSkill(argv: readonly string[]): void {
   const args = parsearArgs(argv);
+  const soloProyecto = args.banderas.has('solo-proyecto');
+  const destinoRaw = primerValor(args, 'destino');
+  const destinoPersonalizado = destinoRaw ? resolve(destinoRaw) : undefined;
   const agenteRaw = (primerValor(args, 'agente') || 'todos').toLowerCase();
   const agentes: AgenteDestino[] =
     agenteRaw === 'todos'
@@ -306,15 +322,20 @@ function comandoInstalarSkill(argv: readonly string[]): void {
           .map((s) => s.trim())
           .filter((s): s is AgenteDestino => (TODOS_LOS_AGENTES as readonly string[]).includes(s));
 
-  if (agentes.length === 0) {
+  if (!destinoPersonalizado && agentes.length === 0) {
     throw new Error(
       `Agente no válido: "${agenteRaw}". Usa: antigravity | gemini | claude | codex | cursor | todos`,
     );
   }
 
   const proyectoArg = primerValor(args, 'proyecto');
-  const proyectoDir = proyectoArg ? resolve(proyectoArg) : undefined;
-  const instalados = instalarSkillEnDestino({ agentes, proyectoDir });
+  const proyectoDir = proyectoArg ? resolve(proyectoArg) : soloProyecto ? process.cwd() : undefined;
+  const instalados = instalarSkillEnDestino({
+    agentes,
+    proyectoDir,
+    soloProyecto,
+    destinoPersonalizado,
+  });
   console.log(`Skill triaje-qa instalada (${instalados.length} archivo(s)):`);
   for (const item of instalados) {
     console.log(`- [${item.agente} / ${item.ambito}] ${item.ruta}`);
@@ -331,12 +352,14 @@ Uso:
     --repo <dueno/repo> | --local [carpeta] --respaldo-local <dir>
     --etiqueta <qa:entrada> --release <_qa-media>
     --project-owner <owner> --project-number <n> --columna <"Bandeja QA">
-    --cabecera <nombre> --ruta <dir> --escribir-local --simular --no-interactivo
+    --cabecera <nombre> --transcripcion <local|externa|ninguna>
+    --ruta <dir> --escribir-local --simular --no-interactivo
   mesa-qa setup-github [opciones]                Crea etiqueta, Release _qa-media y columna en Project v2
     --repo <dueno/repo> [--etiqueta ...] [--release ...]
     [--project-owner <owner> --project-number <n> --columna <"Bandeja QA">]
   mesa-qa instalar-skill [opciones]              Instala la skill triaje-qa para tu agente de IA
     --agente <antigravity|gemini|claude|codex|cursor|todos> [--proyecto <dir>]
+    [--solo-proyecto] [--destino <carpeta>]
   mesa-qa proyectos                              Lista los proyectos registrados
   mesa-qa mcp                                    Inicia el servidor MCP por stdio`);
 }

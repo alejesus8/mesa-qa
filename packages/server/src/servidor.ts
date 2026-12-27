@@ -35,7 +35,7 @@ export { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
 
 const execFileAsync = promisify(execFile);
 const LIMITE_CUERPO_BYTES = 90 * 1024 * 1024;
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 export const RUTA_MANIFIESTO_DEV = '/.well-known/mesa-qa.json';
 export const PREFIJO_MIDDLEWARE_DEV = '/__mesa-qa';
 const PATRON_ORIGEN_EXTENSION = /^(chrome-extension|moz-extension):\/\/([a-z0-9-]+)$/i;
@@ -246,6 +246,7 @@ function convertirAInfoProyecto(
     nombre: proyecto?.nombre ?? 'Solo local (sin proyecto)',
     origenPermitido: urlCruda ? esOrigenDeDesarrollo(urlCruda, config) : true,
     cabecerasContexto: proyecto?.cabecerasContexto ?? [],
+    transcripcion: proyecto?.transcripcion ?? 'local',
     destinoTipo: proyecto?.destino.tipo ?? 'local',
     ...(proyecto?.destino.tipo === 'github'
       ? {
@@ -357,7 +358,7 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         version: VERSION,
         ffmpeg,
         gh: monitorGh.estado(),
-        transcripcion: proveedorTranscripcionDisponible(),
+        transcripcion: proveedorTranscripcionDisponible(config.proyectos[0]?.transcripcion ?? 'local'),
         proyectos: config.proyectos.map((p) => ({
           id: p.id,
           nombre: p.nombre,
@@ -478,10 +479,14 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
       };
 
       const carpetaBase = carpetaRespaldoDelProyecto(config, proyecto);
-      const guardado = await guardarReporteLocal(carpetaBase, {
-        reporte: reporteSeguro,
-        adjuntosBase64: parsed.data.adjuntosBase64,
-      });
+      const guardado = await guardarReporteLocal(
+        carpetaBase,
+        {
+          reporte: reporteSeguro,
+          adjuntosBase64: parsed.data.adjuntosBase64,
+        },
+        { politicaTranscripcion: proyecto?.transcripcion ?? 'local' },
+      );
 
       const respuesta: RespuestaReportar = {
         ok: true,
@@ -675,7 +680,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
             fuente: 'paquete-dev',
             framework: opciones.framework,
             ghAutenticado: monitorGh.estado(),
-            transcripcionDisponible: proveedorTranscripcionDisponible(),
+            transcripcionDisponible: proveedorTranscripcionDisponible(proyecto?.transcripcion ?? 'local'),
           };
           responderJson(res, 200, manifiesto, acceso.origenCors);
         } catch (error) {

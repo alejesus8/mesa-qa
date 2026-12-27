@@ -16,12 +16,14 @@ export interface OpcionesInstalarSkill {
   agentes: readonly AgenteDestino[];
   homeDir?: string;
   proyectoDir?: string;
+  soloProyecto?: boolean;
+  destinoPersonalizado?: string;
   contenidoSkill?: string;
 }
 
 export interface ArchivoSkillInstalado {
-  agente: AgenteDestino;
-  ambito: 'global' | 'proyecto';
+  agente: AgenteDestino | 'personalizado';
+  ambito: 'global' | 'proyecto' | 'personalizado';
   ruta: string;
 }
 
@@ -137,8 +139,23 @@ export function instalarSkillEnDestino(opciones: OpcionesInstalarSkill): Archivo
     })();
 
   const instalados: ArchivoSkillInstalado[] = [];
+
+  if (opciones.destinoPersonalizado) {
+    const dest = opciones.destinoPersonalizado;
+    const esArchivo = dest.endsWith('.md') || dest.endsWith('.mdc');
+    const rutaFinal = esArchivo ? dest : join(dest, 'SKILL.md');
+    mkdirSync(dirname(rutaFinal), { recursive: true });
+    const contenido = rutaFinal.endsWith('.mdc')
+      ? envolverParaCursorRule(contenidoBase)
+      : contenidoBase;
+    writeFileSync(rutaFinal, contenido, 'utf8');
+    instalados.push({ agente: 'personalizado', ambito: 'personalizado', ruta: rutaFinal });
+    return instalados;
+  }
+
   for (const agente of opciones.agentes) {
     for (const destino of destinosParaAgente(agente, homeDir, opciones.proyectoDir)) {
+      if (opciones.soloProyecto && destino.ambito === 'global') continue;
       mkdirSync(dirname(destino.ruta), { recursive: true });
       const contenido = destino.esCursorMdc ? envolverParaCursorRule(contenidoBase) : contenidoBase;
       writeFileSync(destino.ruta, contenido, 'utf8');

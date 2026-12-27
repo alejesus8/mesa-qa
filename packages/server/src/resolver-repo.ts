@@ -161,6 +161,7 @@ export async function autodetectarProyectoDesdeRepo(
     rutaLocal: baseRepo,
     origenes: override?.origenes ?? ['http://localhost:5173', 'http://localhost:3000'],
     cabecerasContexto: override?.cabecerasContexto ?? [],
+    transcripcion: override?.transcripcion ?? 'local',
     destino:
       override?.destino ??
       (infoGit.repoGithub
