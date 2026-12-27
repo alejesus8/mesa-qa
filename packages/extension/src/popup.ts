@@ -1,4 +1,4 @@
-import type { InfoProyecto, ModoDeQa } from '@mesa-qa/shared';
+import { textoEstadoGh, type InfoProyecto, type ModoDeQa } from '@mesa-qa/shared';
 
 interface EstadoPopup {
   servidorOk: boolean;
@@ -49,7 +49,7 @@ function render(estado: EstadoPopup): void {
     elDestino.textContent = '—';
   }
 
-  elGh.textContent = estado.ghAutenticado ? 'Autenticado ✓' : estado.servidorOk ? 'No autenticado' : '—';
+  elGh.textContent = textoEstadoGh(estado.ghAutenticado, estado.servidorOk);
   elTrans.textContent = estado.transcripcionDisponible ?? '—';
 
   btnTestigo.disabled = estado.tabId === undefined;

@@ -27,10 +27,14 @@ Instala MesaDeQa aquí siguiendo https://raw.githubusercontent.com/alejesus8/mes
 
 ## Dos modos combinables
 
-1. **Cero-config (sin tocar tu proyecto):** extensión de Chrome/Edge + servidor local global (`127.0.0.1:4747`). Enruta automáticamente cada URL a su repositorio GitHub mediante `~/.mesa-qa/config.json`.
-   - **Nivel 2** automático en React (Fiber), Vue 3 y Svelte.
-   - **Nivel 1** automático en cualquier web (DOM, selector, estilos, red y consola).
-2. **Con paquete dev (`@mesa-qa/vite` o `crearMiddlewareMesaQa`):** solo en desarrollo (`apply: 'serve'`, **0 bytes en producción**). Expone `/.well-known/mesa-qa.json`, `/__mesa-qa/*` y estampa **Nivel 3** (`data-qa-origen="archivo.tsx:línea:Componente"`). La extensión lo autodescubre primero y cae al servidor global si no está presente.
+- **Si tu proyecto usa Vite (recomendado):** usa el **complemento de Vite (Nivel 3)** con carga condicional en `vite.config.*` — basta con `pnpm dev` / `npm run dev` (sin otro servidor) y te da `archivo.tsx:línea:Componente`. No escribe rutas locales en `package.json`, así que no rompe CI ni otros equipos (mientras `@mesa-qa/vite` se publica en npm).
+- **Si NO usa Vite (cero-config):** extensión de Chrome/Edge + servidor local global (`127.0.0.1:4747`), sin tocar tu repositorio.
+  - **Nivel 2** automático en React (Fiber), Vue 3 y Svelte.
+  - **Nivel 1** automático en cualquier web (DOM, selector, estilos, red y consola).
+
+La detección automática funciona en monorepos (`apps/web`), `git worktrees` (`git rev-parse --git-common-dir`) y clones con el mismo remoto `origin`.
+
+`mesa-qa init` combina cambios con tu configuración existente (conserva `respaldoLocal`, `project` y `cabecerasContexto`), muestra qué cambia y admite `--simular`.
 
 ---
 
@@ -150,7 +154,7 @@ Sin ninguna API key, MesaDeQa ya captura subtítulos en vivo con **`Web Speech A
 | Comando | Qué hace |
 |---|---|
 | `mesa-qa serve` | Arranca el servidor local en `127.0.0.1:4747` |
-| `mesa-qa init [flags]` | Registra un proyecto (interactivo o con `--id`, `--origen`, `--repo` / `--local`) |
+| `mesa-qa init [flags]` | Registra o actualiza un proyecto conservando campos previos (`--simular`, `--respaldo-local`, `--id`, `--origen`, `--repo` / `--local`) |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
 | `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` para Antigravity, Gemini CLI, Claude Code, Codex y Cursor |
 | `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |

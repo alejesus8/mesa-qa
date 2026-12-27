@@ -55,9 +55,49 @@ MESA_QA_CLI="$MESA_QA_DIR/packages/server/dist/cli.js"
 
 ## Paso 3: Integrar con el proyecto huésped
 
-Elige la mejor opción según el stack detectado en el Paso 1:
+Antes de instalar, **explica al usuario en una frase la diferencia**:
+- Si el proyecto usa **Vite**, conviene el **complemento de Vite (Nivel 3)** porque basta con `pnpm dev` / `npm run dev` (sin encender otro servidor) y entrega `archivo.tsx:línea:Componente`.
+- Si **no** usa Vite, usa el **servidor global** (`mesa-qa serve`), sin tocar el repositorio.
 
-### Opción A — Universal, sin tocar el proyecto (recomendada por defecto)
+### Opción recomendada para proyectos con Vite — Complemento condicional (Nivel 3, sin romper otros equipos)
+> **Nunca** ejecutes `pnpm add -D "$MESA_QA_DIR/packages/vite-plugin"`: eso escribe una ruta local en `package.json` y rompe CI y los demás computadores. Mientras `@mesa-qa/vite` se publica en npm, usa carga condicional solo en `serve`.
+
+1. Pide confirmación breve antes de modificar `vite.config.*`.
+2. Registra el proyecto (o actualízalo sin perder campos con `--simular` primero):
+   ```bash
+   node "$MESA_QA_CLI" init --simular \
+     --id "<id-en-minusculas>" \
+     --nombre "<Nombre Visible>" \
+     --origen "<http://localhost:PUERTO>" \
+     --repo "<dueno>/<repo>" \
+     --ruta "<RAIZ_DEL_REPOSITORIO>"
+   ```
+   Si los cambios se ven bien, repítelo sin `--simular`.
+3. En `vite.config.*`, carga el complemento de forma condicional **solo en `serve`** (0 bytes en `build` y seguro si MesaDeQa no está instalado en ese PC):
+   ```ts
+   import { existsSync } from 'node:fs';
+   import { homedir } from 'node:os';
+   import { resolve } from 'node:path';
+   import { pathToFileURL } from 'node:url';
+   import { defineConfig } from 'vite';
+
+   async function mesaDeQa() {
+     const ruta = resolve(homedir(), '.mesa-qa-app/packages/vite-plugin/dist/index.js');
+     if (!existsSync(ruta)) return undefined;
+     const { mesaQaVitePlugin } = await import(pathToFileURL(ruta).href);
+     return mesaQaVitePlugin({ raiz: '<raíz del repositorio>' });
+   }
+
+   export default defineConfig(async ({ command }) => ({
+     plugins: [
+       // ...tus plugins existentes...
+       ...(command === 'serve' ? [await mesaDeQa()] : []),
+     ].filter(Boolean),
+   }));
+   ```
+   En monorepos (`apps/web`) y `git worktrees`, MesaDeQa sube hasta la raíz de git, reconoce el worktree por `git rev-parse --git-common-dir` y luego busca por remoto `origin`.
+
+### Opción universal para proyectos sin Vite (o si no quieres tocar `vite.config.*`)
 Sirve para **cualquier** web (React, Vue, Svelte → Nivel 2 automático; Angular, HTML, Laravel, Django, Rails, Next → Nivel 1 DOM):
 
 - **Si el proyecto tiene GitHub (`<dueno>/<repo>`) y `gh` autenticado:**
@@ -83,26 +123,6 @@ Sirve para **cualquier** web (React, Vue, Svelte → Nivel 2 automático; Angula
     --ruta "$(pwd)"
   ```
   Verifica que `.mesa-qa/` esté en `.gitignore` (si el usuario autoriza editar `.gitignore`).
-
-### Opción B — Integración Vite Nivel 3 (`data-qa-origen`, 0 bytes en producción)
-Si el proyecto usa **Vite** y el usuario quiere **Nivel 3** (coordenada exacta `archivo.tsx:línea:Componente` y endpoint dev `/__mesa-qa` embebido en el mismo servidor de Vite):
-
-1. Pide confirmación breve antes de modificar `package.json` y `vite.config.*`.
-2. Instala `@mesa-qa/vite` solo como dependencia de desarrollo apuntando a la copia local:
-   ```bash
-   pnpm add -D "$MESA_QA_DIR/packages/vite-plugin"
-   ```
-   *(o usa `npm install -D "$MESA_QA_DIR/packages/vite-plugin"` si el proyecto usa npm)*.
-3. Añade el plugin en `vite.config.*` (se activa únicamente en modo dev porque tiene `apply: 'serve'`):
-   ```ts
-   import { mesaQaVitePlugin } from '@mesa-qa/vite';
-
-   // Dentro de plugins: [ ... ]
-   mesaQaVitePlugin({
-     // Carpeta con la que registraste el proyecto. Solo hace falta si `vite.config.*` no está en la raíz.
-     raiz: process.cwd(),
-   })
-   ```
 
 ---
 
