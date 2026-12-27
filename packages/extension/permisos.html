@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>MesaDeQa — Permiso de micrófono</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #111827;
+        color: #f3f4f6;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        margin: 0;
+        padding: 24px;
+      }
+      .tarjeta {
+        max-width: 440px;
+        background: #1f2937;
+        border: 1px solid #374151;
+        border-radius: 14px;
+        padding: 24px;
+        text-align: center;
+      }
+      button {
+        margin-top: 16px;
+        background: #10b981;
+        color: #052e16;
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 18px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #estado {
+        margin-top: 14px;
+        font-size: 13px;
+        color: #d1d5db;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="tarjeta">
+      <h2>Permiso de micrófono para «Señalar y Hablar»</h2>
+      <p>Chrome solo pide este permiso una vez para que MesaDeQa pueda grabar tu voz junto al video de la pestaña.</p>
+      <button id="pedir">Permitir micrófono</button>
+      <div id="estado"></div>
+    </div>
+    <script src="permisos.js"></script>
+  </body>
+</html>

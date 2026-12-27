@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+*.log
+*.webm
+*.png
+!packages/extension/dist/icons/*.png
+qa-inbox/
+.ai-workspace/

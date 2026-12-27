@@ -1,0 +1,356 @@
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { createServer } from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  esOrigenDeDesarrollo,
+  esquemaConfigMesaQa,
+  resolverProyectoPorUrl,
+} from './config.js';
+import { formatearIssueMarkdown } from './formatear-issue.js';
+import {
+  calcularMarcasDeFotogramas,
+  concatenarSegmentosWebm,
+  extraerFotogramasClave,
+  rutaFfmpeg,
+} from './procesar-video.js';
+import { crearMiddlewareMesaQa, iniciarServidorMesaQa } from './servidor.js';
+import { alinearMarcasConSenales, extraerAudioOgg } from './transcribir.js';
+
+const execFileAsync = promisify(execFile);
+const temporales: string[] = [];
+
+function crearTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'mesa-qa-test-'));
+  temporales.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (temporales.length > 0) {
+    const d = temporales.pop();
+    if (d) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+describe('config y enrutamiento', () => {
+  const config = esquemaConfigMesaQa.parse({
+    proyectos: [
+      {
+        id: 'ceiba',
+        nombre: 'Ceiba',
+        rutaLocal: '/var/www/ceiba',
+        origenes: ['http://localhost:5173', 'http://ceiba.test'],
+        cabecerasContexto: ['ceiba-empresa'],
+        destino: {
+          tipo: 'github',
+          repo: 'alejesus8/ceiba',
+          etiqueta: 'qa:entrada',
+          mediaRelease: '_qa-media',
+          project: { owner: 'alejesus8', number: 2, columna: 'Bandeja QA' },
+        },
+      },
+    ],
+  });
+
+  it('enruta por origen exacto y devuelve undefined para desconocidos sin porDefecto', () => {
+    expect(resolverProyectoPorUrl(config, 'http://localhost:5173/rrhh/empleados')?.id).toBe('ceiba');
+    expect(resolverProyectoPorUrl(config, 'http://ceiba.test/inicio')?.id).toBe('ceiba');
+    expect(resolverProyectoPorUrl(config, 'http://localhost:3000/otra')).toBeUndefined();
+  });
+
+  it('distingue orígenes de desarrollo frente a sitios externos', () => {
+    expect(esOrigenDeDesarrollo('http://localhost:5173', config)).toBe(true);
+    expect(esOrigenDeDesarrollo('http://mi-app.test', config)).toBe(true);
+    expect(esOrigenDeDesarrollo('https://produccion.ejemplo.com', config)).toBe(false);
+  });
+});
+
+describe('formatearIssueMarkdown', () => {
+  it('incluye pines, diff de maqueta, transcripción con componentes y telemetría', () => {
+    const el = {
+      selector: 'button.guardar',
+      etiqueta: 'button',
+      texto: 'Guardar cambios',
+      rect: { x: 10, y: 20, width: 120, height: 40 },
+      atributosClave: {},
+      estilosComputados: { padding: '8px 16px' },
+      origen: { archivo: 'src/form.tsx', linea: 42, componente: 'BotonGuardar', fuente: 'data-qa-origen' as const },
+      arbolComponentes: ['Pantalla', 'BotonGuardar'],
+    };
+
+    const md = formatearIssueMarkdown(
+      {
+        id: 'qa-test-01',
+        creadoEn: '2026-12-27T15:00:00Z',
+        modo: 'maqueta',
+        titulo: 'Subir botón guardar',
+        descripcion: 'Debe ir arriba a la derecha.',
+        tipo: 'layout',
+        url: 'http://localhost:5173/rrhh/empleado',
+        viewport: { ancho: 1440, alto: 900, escala: 1 },
+        userAgent: 'Chrome',
+        proyectoId: 'ceiba',
+        cabecerasContexto: { 'ceiba-empresa': 'emp-1' },
+        pines: [{ numero: 1, x: 50, y: 40, nota: 'Alinear con título', elemento: el }],
+        operacionesMaqueta: [
+          {
+            tipo: 'mover',
+            elemento: el,
+            desde: 'pie',
+            hacia: 'cabecera',
+            posicion: 'dentro',
+            rectAntes: { x: 10, y: 500, width: 120, height: 40 },
+            rectDespues: { x: 1200, y: 20, width: 120, height: 40 },
+          },
+        ],
+        marcasDeVoz: [
+          {
+            tInicioMs: 1000,
+            tFinMs: 3200,
+            texto: 'Este botón quiero subirlo aquí',
+            elementosSenalados: [
+              { tMs: 1500, gesto: 'clic', pinNumero: 1, x: 12, y: 22, elemento: el, elementosEnArea: [] },
+            ],
+          },
+        ],
+        senalesDeVoz: [],
+        telemetria: [
+          {
+            tipo: 'red',
+            tMs: 1200,
+            metodo: 'POST',
+            url: '/api/recursos',
+            estado: 500,
+            duracionMs: 120,
+            cabecerasContexto: {},
+          },
+        ],
+        adjuntos: { fotogramasPng: [] },
+      },
+      {
+        carpetaLocal: '/tmp/qa/qa-test-01',
+        repo: 'alejesus8/ceiba',
+        mediaRelease: '_qa-media',
+        assetsSubidos: ['qa-test-01-antes.png', 'qa-test-01-despues.png'],
+      },
+    );
+
+    expect(md).toContain('Maqueta en Vivo');
+    expect(md).toContain('`src/form.tsx:42`');
+    expect(md).toContain('**MOVER**');
+    expect(md).toContain('Este botón quiero subirlo aquí');
+    expect(md).toContain('POST /api/recursos');
+    expect(md).toContain('gh release download _qa-media');
+  });
+});
+
+describe('procesamiento de video con ffmpeg real', () => {
+  it('concatena dos clips WebM sintéticos y extrae fotogramas PNG', async () => {
+    const dir = crearTempDir();
+    const ffmpeg = rutaFfmpeg();
+    const seg1 = join(dir, 'seg1.webm');
+    const seg2 = join(dir, 'seg2.webm');
+    const salida = join(dir, 'unido.webm');
+    const framesDir = join(dir, 'frames');
+
+    await execFileAsync(ffmpeg, [
+      '-y', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=320x240:rate=15',
+      '-c:v', 'libvpx', '-b:v', '300k', '-an', seg1,
+    ]);
+    await execFileAsync(ffmpeg, [
+      '-y', '-f', 'lavfi', '-i', 'color=c=blue:duration=1:size=320x240:rate=15',
+      '-c:v', 'libvpx', '-b:v', '300k', '-an', seg2,
+    ]);
+
+    await concatenarSegmentosWebm([seg1, seg2], salida);
+    expect(existsSync(salida)).toBe(true);
+    expect(readFileSync(salida).byteLength).toBeGreaterThan(1000);
+
+    const marcas = calcularMarcasDeFotogramas(2, [{ tipo: 'recarga', tMs: 1000, url: 'http://localhost:5173' }], 0, 5);
+    expect(marcas).toContain(1);
+
+    const frames = await extraerFotogramasClave(salida, framesDir, [0.2, 1.4]);
+    expect(frames.length).toBe(2);
+    for (const f of frames) {
+      expect(existsSync(f)).toBe(true);
+      expect(readFileSync(f).subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+    }
+  }, 30_000);
+});
+
+describe('servidor HTTP MesaDeQa', () => {
+  it('expone /salud, enruta /proyecto y guarda reportes redactados en /reportar', async () => {
+    const dir = crearTempDir();
+    const config = esquemaConfigMesaQa.parse({
+      carpetaPorDefecto: dir,
+      proyectos: [
+        {
+          id: 'demo',
+          nombre: 'Proyecto Demo',
+          rutaLocal: dir,
+          origenes: ['http://localhost:5173'],
+          cabecerasContexto: ['ceiba-empresa'],
+          destino: { tipo: 'local', carpeta: dir },
+        },
+      ],
+    });
+
+    const { server, puerto } = await iniciarServidorMesaQa({
+      puerto: 0,
+      obtenerConfig: () => config,
+    });
+
+    try {
+      const base = `http://127.0.0.1:${puerto}`;
+      const salud = await (await fetch(`${base}/salud`)).json() as { ok: boolean; proyectos: unknown[] };
+      expect(salud.ok).toBe(true);
+      expect(salud.proyectos).toHaveLength(1);
+
+      const proyecto = await (await fetch(`${base}/proyecto?url=${encodeURIComponent('http://localhost:5173/inicio')}`)).json() as { id: string };
+      expect(proyecto.id).toBe('demo');
+
+      const pngMinimo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const repRes = await fetch(`${base}/reportar`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          reporte: {
+            id: 'qa-http-01',
+            creadoEn: '2026-12-27T16:00:00Z',
+            modo: 'frio',
+            titulo: 'Botón cortado en hover',
+            descripcion: 'Falla con Bearer SECRETO_REAL',
+            tipo: 'error',
+            url: 'http://localhost:5173/inicio',
+            viewport: { ancho: 1280, alto: 720, escala: 1 },
+            cabecerasContexto: { cookie: 'sesion=123', 'ceiba-empresa': 'emp-1' },
+            pines: [],
+            operacionesMaqueta: [],
+            marcasDeVoz: [],
+            telemetria: [],
+          },
+          adjuntosBase64: { capturaPng: pngMinimo },
+        }),
+      });
+      expect(repRes.status).toBe(200);
+      const repJson = await repRes.json() as { ok: boolean; carpetaLocal: string };
+      expect(repJson.ok).toBe(true);
+      const guardado = readFileSync(join(repJson.carpetaLocal, 'reporte.json'), 'utf8');
+      expect(guardado).not.toContain('SECRETO_REAL');
+      expect(guardado).not.toContain('sesion=123');
+      expect(guardado).toContain('emp-1');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('transcripción, alineación de gestos y middleware dev', () => {
+  it('alinea segmentos transcritos con múltiples puntos y un área', () => {
+    const elBase = {
+      selector: 'div.campo',
+      etiqueta: 'div',
+      texto: 'Campo',
+      rect: { x: 10, y: 10, width: 100, height: 30 },
+      atributosClave: {},
+      estilosComputados: {},
+      origen: { componente: 'CampoForm', fuente: 'react-fiber' as const },
+      arbolComponentes: ['CampoForm'],
+    };
+    const marcas = alinearMarcasConSenales(
+      [
+        { inicioSeg: 1, finSeg: 3, texto: 'Estos dos campos y esta área van arriba' },
+        { inicioSeg: 8, finSeg: 9, texto: 'Y este botón se quita' },
+      ],
+      [
+        { tMs: 1200, gesto: 'clic', pinNumero: 1, x: 20, y: 20, elemento: elBase, elementosEnArea: [] },
+        { tMs: 2500, gesto: 'clic', pinNumero: 2, x: 80, y: 20, elemento: elBase, elementosEnArea: [] },
+        {
+          tMs: 2900,
+          gesto: 'area',
+          pinNumero: 3,
+          x: 10,
+          y: 10,
+          area: { x: 10, y: 10, width: 200, height: 80 },
+          elemento: elBase,
+          elementosEnArea: [elBase],
+        },
+        {
+          tMs: 8500,
+          gesto: 'clic',
+          pinNumero: 4,
+          x: 500,
+          y: 400,
+          elemento: { ...elBase, selector: 'button.borrar' },
+          elementosEnArea: [],
+        },
+      ],
+      0,
+    );
+
+    expect(marcas).toHaveLength(2);
+    expect(marcas[0]?.elementosSenalados).toHaveLength(3);
+    expect(marcas[0]?.elementosSenalados[2]?.gesto).toBe('area');
+    expect(marcas[1]?.elementosSenalados).toHaveLength(1);
+    expect(marcas[1]?.elementosSenalados[0]?.elemento.selector).toBe('button.borrar');
+  });
+
+  it('extrae audio.ogg con ffmpeg real desde un WebM con pista de audio', async () => {
+    const dir = crearTempDir();
+    const ffmpeg = rutaFfmpeg();
+    const videoConAudio = join(dir, 'con-audio.webm');
+    const audioOut = join(dir, 'audio.ogg');
+
+    await execFileAsync(ffmpeg, [
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=black:duration=1:size=160x120:rate=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-c:v', 'libvpx', '-b:v', '120k',
+      '-c:a', 'libopus', '-b:a', '32k',
+      videoConAudio,
+    ]);
+
+    const ok = await extraerAudioOgg(videoConAudio, audioOut);
+    expect(ok).toBe(true);
+    expect(existsSync(audioOut)).toBe(true);
+    expect(readFileSync(audioOut).byteLength).toBeGreaterThan(200);
+  }, 30_000);
+
+  it('sirve /.well-known/mesa-qa.json y /__mesa-qa/salud desde crearMiddlewareMesaQa', async () => {
+    const dir = crearTempDir();
+    const mw = crearMiddlewareMesaQa({
+      rutaRepo: dir,
+      framework: 'vite',
+      proyecto: { id: 'mi-app', nombre: 'Mi App', destino: { tipo: 'local', carpeta: dir } },
+    });
+    const srv = createServer((req, res) => {
+      mw(req, res, () => {
+        res.writeHead(404);
+        res.end('no');
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const base = `http://127.0.0.1:${port}`;
+      const man = await (await fetch(`${base}/.well-known/mesa-qa.json`)).json() as {
+        endpointBase: string;
+        fuente: string;
+        proyecto: { id: string };
+      };
+      expect(man.endpointBase).toBe('/__mesa-qa');
+      expect(man.fuente).toBe('paquete-dev');
+      expect(man.proyecto.id).toBe('mi-app');
+
+      const salud = await (await fetch(`${base}/__mesa-qa/salud`)).json() as { ok: boolean };
+      expect(salud.ok).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});

@@ -1,0 +1,213 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { promisify } from 'node:util';
+import type { ElementoSenalado, MarcaDeVoz } from '@mesa-qa/shared';
+import { rutaFfmpeg } from './procesar-video.js';
+
+const execFileAsync = promisify(execFile);
+
+export type ProveedorTranscripcion =
+  | 'groq-whisper'
+  | 'gemini'
+  | 'whisper-local'
+  | 'web-speech+ia';
+
+export interface SegmentoTranscrito {
+  inicioSeg: number;
+  finSeg: number;
+  texto: string;
+}
+
+export interface ResultadoTranscripcion {
+  proveedor: ProveedorTranscripcion;
+  segmentos: SegmentoTranscrito[];
+}
+
+export function proveedorTranscripcionDisponible(): ProveedorTranscripcion {
+  if (process.env.GROQ_API_KEY?.trim()) return 'groq-whisper';
+  if (process.env.GEMINI_API_KEY?.trim()) return 'gemini';
+  if (process.env.MESA_QA_WHISPER_BIN?.trim()) return 'whisper-local';
+  return 'web-speech+ia';
+}
+
+/**
+ * Extrae la pista de audio de `videoWebm` a `audio.ogg` (Opus 48k) usando ffmpeg.
+ * Devuelve `true` si se extrajo audio válido, `false` si el video no traía pista de audio.
+ */
+export async function extraerAudioOgg(videoWebm: string, salidaOgg: string): Promise<boolean> {
+  const ffmpeg = rutaFfmpeg();
+  try {
+    await execFileAsync(
+      ffmpeg,
+      ['-y', '-i', videoWebm, '-vn', '-c:a', 'libopus', '-b:a', '48k', salidaOgg],
+      { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
+    );
+    return existsSync(salidaOgg) && statSync(salidaOgg).size > 0;
+  } catch {
+    try {
+      await execFileAsync(
+        ffmpeg,
+        ['-y', '-i', videoWebm, '-vn', '-c:a', 'copy', salidaOgg],
+        { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 },
+      );
+      return existsSync(salidaOgg) && statSync(salidaOgg).size > 0;
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function transcribirConGroq(rutaAudio: string, apiKey: string): Promise<SegmentoTranscrito[]> {
+  const buffer = readFileSync(rutaAudio);
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: 'audio/ogg' }), 'audio.ogg');
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('language', 'es');
+  form.append('response_format', 'verbose_json');
+
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey}` },
+    body: form,
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!res.ok) {
+    throw new Error(`Groq respondió HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    text?: string;
+    segments?: Array<{ start?: number; end?: number; text?: string }>;
+  };
+  if (Array.isArray(data.segments) && data.segments.length > 0) {
+    return data.segments
+      .map((s) => ({
+        inicioSeg: Number(s.start ?? 0),
+        finSeg: Number(s.end ?? s.start ?? 0),
+        texto: String(s.text ?? '').trim(),
+      }))
+      .filter((s) => s.texto.length > 0);
+  }
+  if (data.text?.trim()) {
+    return [{ inicioSeg: 0, finSeg: 0, texto: data.text.trim() }];
+  }
+  return [];
+}
+
+async function transcribirConGemini(rutaAudio: string, apiKey: string): Promise<SegmentoTranscrito[]> {
+  const base64 = readFileSync(rutaAudio).toString('base64');
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const prompt =
+    'Transcribe este audio en español de Colombia. Responde SOLO un arreglo JSON con objetos {"inicioSeg":number,"finSeg":number,"texto":string}.';
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: 'audio/ogg', data: base64 } },
+          ],
+        },
+      ],
+      generationConfig: { responseMimeType: 'application/json' },
+    }),
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!res.ok) {
+    throw new Error(`Gemini respondió HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const crudo = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '[]';
+  const parsed = JSON.parse(crudo) as Array<{ inicioSeg?: number; finSeg?: number; texto?: string }>;
+  return parsed
+    .map((s) => ({
+      inicioSeg: Number(s.inicioSeg ?? 0),
+      finSeg: Number(s.finSeg ?? s.inicioSeg ?? 0),
+      texto: String(s.texto ?? '').trim(),
+    }))
+    .filter((s) => s.texto.length > 0);
+}
+
+/**
+ * Cadena opcional y gratuita de transcripción:
+ * 1) Groq Whisper (`GROQ_API_KEY`)
+ * 2) Gemini 2.5 Flash (`GEMINI_API_KEY`)
+ * 3) Whisper local (`MESA_QA_WHISPER_BIN` en entorno offline)
+ * 4) Fallback `web-speech+ia`: conserva subtítulos del navegador + `audio.ogg` para que Antigravity/Claude lo transcriban en `triaje-qa`.
+ */
+export async function transcribirAudioGratuito(rutaAudio: string): Promise<ResultadoTranscripcion> {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    try {
+      const segmentos = await transcribirConGroq(rutaAudio, groqKey);
+      if (segmentos.length > 0) return { proveedor: 'groq-whisper', segmentos };
+    } catch {
+      // Continuar al siguiente proveedor.
+    }
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    try {
+      const segmentos = await transcribirConGemini(rutaAudio, geminiKey);
+      if (segmentos.length > 0) return { proveedor: 'gemini', segmentos };
+    } catch {
+      // Continuar al fallback.
+    }
+  }
+
+  const whisperBin = process.env.MESA_QA_WHISPER_BIN?.trim();
+  if (whisperBin && existsSync(whisperBin)) {
+    try {
+      const { stdout } = await execFileAsync(
+        whisperBin,
+        [rutaAudio, '--language', 'es', '--output_format', 'json'],
+        { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      const parsed = JSON.parse(stdout) as {
+        segments?: Array<{ start?: number; end?: number; text?: string }>;
+      };
+      const segmentos = (parsed.segments ?? [])
+        .map((s) => ({
+          inicioSeg: Number(s.start ?? 0),
+          finSeg: Number(s.end ?? s.start ?? 0),
+          texto: String(s.text ?? '').trim(),
+        }))
+        .filter((s) => s.texto.length > 0);
+      if (segmentos.length > 0) return { proveedor: 'whisper-local', segmentos };
+    } catch {
+      // Continuar al fallback manual/IA.
+    }
+  }
+
+  return { proveedor: 'web-speech+ia', segmentos: [] };
+}
+
+/**
+ * Cruza cada segmento transcrito con los puntos (① ② ③), áreas (▭) y trazos
+ * realizados en una ventana de ±800 ms alrededor de la frase hablada.
+ */
+export function alinearMarcasConSenales(
+  segmentos: readonly SegmentoTranscrito[],
+  senales: readonly ElementoSenalado[],
+  inicioGrabacionMs: number,
+  margenMs = 800,
+): MarcaDeVoz[] {
+  return segmentos.map((seg) => {
+    const tInicioMs = inicioGrabacionMs + Math.round(seg.inicioSeg * 1000);
+    const tFinMs = inicioGrabacionMs + Math.round(Math.max(seg.finSeg, seg.inicioSeg) * 1000);
+    const elementosSenalados = senales.filter(
+      (s) => s.tMs >= tInicioMs - margenMs && s.tMs <= tFinMs + margenMs,
+    );
+    return {
+      tInicioMs,
+      tFinMs,
+      texto: seg.texto,
+      elementosSenalados,
+    };
+  });
+}

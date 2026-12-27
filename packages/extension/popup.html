@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>MesaDeQa</title>
+    <style>
+      body {
+        width: 310px;
+        margin: 0;
+        padding: 14px;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #111827;
+        color: #f3f4f6;
+        font-size: 12px;
+      }
+      .cab {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .titulo {
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .estado {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #374151;
+        color: #d1d5db;
+      }
+      .estado.ok { background: #065f46; color: #a7f3d0; }
+      .estado.err { background: #881337; color: #fecdd3; }
+      .caja {
+        background: #1f2937;
+        border: 1px solid #374151;
+        border-radius: 10px;
+        padding: 9px 11px;
+        margin-bottom: 10px;
+        line-height: 1.5;
+      }
+      .clave { color: #9ca3af; }
+      .valor { color: #f9fafb; font-weight: 600; word-break: break-all; }
+      .btn {
+        width: 100%;
+        border: 1px solid #374151;
+        background: #1f2937;
+        color: #f3f4f6;
+        border-radius: 9px;
+        padding: 8px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        margin-bottom: 6px;
+        text-align: left;
+      }
+      .btn:hover { background: #374151; }
+      .btn.primario {
+        background: #10b981;
+        color: #052e16;
+        border-color: #10b981;
+        text-align: center;
+      }
+      .btn.peligro {
+        background: #e11d48;
+        color: #fff;
+        border-color: #e11d48;
+        text-align: center;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      .enlace {
+        display: block;
+        text-align: center;
+        color: #60a5fa;
+        text-decoration: none;
+        margin-top: 6px;
+        font-size: 11px;
+      }
+      #aviso {
+        color: #fda4af;
+        font-size: 11px;
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="cab">
+      <span class="titulo">MesaDeQa</span>
+      <span id="badge" class="estado">Comprobando…</span>
+    </div>
+    <div class="caja">
+      <div><span class="clave">Proyecto:</span> <span id="proyecto" class="valor">—</span></div>
+      <div><span class="clave">Origen:</span> <span id="fuente" class="valor">—</span></div>
+      <div><span class="clave">Destino:</span> <span id="destino" class="valor">—</span></div>
+      <div><span class="clave">GitHub CLI:</span> <span id="gh" class="valor">—</span></div>
+      <div><span class="clave">Transcripción:</span> <span id="trans" class="valor">—</span></div>
+    </div>
+    <button id="btn-testigo" class="btn primario" disabled>Activar Testigo 30 s (F5)</button>
+    <div class="grid">
+      <button id="btn-frio" class="btn">📷 Frío (Alt+C)</button>
+      <button id="btn-replay" class="btn">⏪ 30 s (Alt+R)</button>
+      <button id="btn-maqueta" class="btn">🧩 Maqueta (Alt+M)</button>
+      <button id="btn-voz" class="btn">🎙 Voz (Alt+V)</button>
+    </div>
+    <a id="link-mic" class="enlace" href="#">Configurar permiso de micrófono</a>
+    <div id="aviso"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

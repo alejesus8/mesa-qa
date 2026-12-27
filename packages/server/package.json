@@ -1,0 +1,25 @@
+{
+  "name": "@mesa-qa/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "mesa-qa": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "tipos": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mesa-qa/shared": "workspace:*",
+    "zod": "^3.25.67"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "manifest_version": 3,
+  "name": "MesaDeQa",
+  "version": "0.1.0",
+  "description": "QA visual agnóstico: Disparo en Frío (:hover/menús), Replay 30 s inmune a F5, Maqueta en Vivo y Voz + Láser hacia Bandeja QA.",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:4747/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "http://*.test/*",
+    "https://*.test/*",
+    "http://*.local/*"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "MesaDeQa — estado, GitHub y Testigo 30 s",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "commands": {
+    "disparo-en-frio": {
+      "suggested_key": {
+        "default": "Alt+C"
+      },
+      "description": "Disparo en Frío: captura :hover/menús en 0 ms sin mover el mouse"
+    },
+    "rescatar-replay": {
+      "suggested_key": {
+        "default": "Alt+R"
+      },
+      "description": "Rescatar últimos 30 s (Replay cuadro a cuadro)"
+    },
+    "maqueta-en-vivo": {
+      "suggested_key": {
+        "default": "Alt+M"
+      },
+      "description": "Maqueta en Vivo: arrastrar y reordenar elementos sobre clon congelado"
+    },
+    "senalar-y-hablar": {
+      "suggested_key": {
+        "default": "Alt+V"
+      },
+      "description": "Señalar y Hablar: grabar video + voz + trazos láser"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "http://*.test/*",
+        "https://*.test/*",
+        "http://*.local/*"
+      ],
+      "js": ["injector-red.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "http://*.test/*",
+        "https://*.test/*",
+        "http://*.local/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["permisos.html", "icons/*.png"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
