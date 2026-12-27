@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cargarConfig, guardarConfig, rutaConfigGlobal } from './config.js';
 
 export type AgenteDestino = 'antigravity' | 'gemini' | 'claude' | 'codex' | 'cursor';
 export const TODOS_LOS_AGENTES: readonly AgenteDestino[] = [
@@ -164,4 +165,59 @@ export function instalarSkillEnDestino(opciones: OpcionesInstalarSkill): Archivo
   }
 
   return instalados;
+}
+
+/**
+ * Registra de forma deduplicada las rutas donde se instaló `triaje-qa`,
+ * para que `mesa-qa actualizar` las refresque sin crear copias nuevas.
+ */
+export function registrarRutasSkillEnConfig(
+  rutas: readonly string[],
+  rutaConfig = rutaConfigGlobal(),
+): void {
+  if (rutas.length === 0) return;
+  const config = cargarConfig(rutaConfig);
+  const unicas = [...new Set([...config.skillsInstaladas, ...rutas])];
+  guardarConfig({ ...config, skillsInstaladas: unicas }, rutaConfig);
+}
+
+/**
+ * Actualiza únicamente las copias de `triaje-qa` que ya existen en disco:
+ * - Si hay `rutasRegistradas`, refresca solo las que sigan existiendo.
+ * - Si no hay ninguna (instalaciones previas a v0.4.0), revisa las rutas
+ *   globales estándar y actualiza solo las ya presentes.
+ */
+export function refrescarSkillsExistentes(opciones: {
+  rutasRegistradas?: readonly string[];
+  homeDir?: string;
+  contenidoSkill?: string;
+} = {}): string[] {
+  const homeDir = opciones.homeDir ?? homedir();
+  const contenidoBase =
+    opciones.contenidoSkill ??
+    (() => {
+      const fuente = rutaSkillFuente();
+      if (!existsSync(fuente)) {
+        throw new Error(`No se encontró la skill fuente en ${fuente}`);
+      }
+      return readFileSync(fuente, 'utf8');
+    })();
+
+  const candidatas =
+    opciones.rutasRegistradas && opciones.rutasRegistradas.length > 0
+      ? [...new Set(opciones.rutasRegistradas)]
+      : TODOS_LOS_AGENTES.flatMap((agente) =>
+          destinosParaAgente(agente, homeDir).map((d) => d.ruta),
+        );
+
+  const actualizadas: string[] = [];
+  for (const ruta of candidatas) {
+    if (!existsSync(ruta)) continue;
+    const contenido = ruta.endsWith('.mdc')
+      ? envolverParaCursorRule(contenidoBase)
+      : contenidoBase;
+    writeFileSync(ruta, contenido, 'utf8');
+    actualizadas.push(ruta);
+  }
+  return actualizadas;
 }

@@ -13,13 +13,20 @@ import {
   type DiferenciaCampo,
   type ProyectoQa,
 } from './config.js';
+import { ejecutarActualizar } from './actualizar.js';
 import { prepararRepoGithub } from './destinos/github.js';
+import { ejecutarDiagnostico } from './diagnostico.js';
+import { copiarExtensionA, evaluarCopiaExtension } from './extension-cli.js';
+import { obtenerInfoCompilacion } from './info-compilacion.js';
+import { ejecutarInstalar } from './instalar.js';
 import {
   instalarSkillEnDestino,
+  registrarRutasSkillEnConfig,
   TODOS_LOS_AGENTES,
   type AgenteDestino,
 } from './instalar-skill.js';
 import { iniciarMcpStdio } from './mcp.js';
+import { borrarPruebaReal, ejecutarPruebaQa } from './probar.js';
 import { iniciarServidorMesaQa } from './servidor.js';
 
 interface ArgsParseados {
@@ -336,10 +343,180 @@ function comandoInstalarSkill(argv: readonly string[]): void {
     soloProyecto,
     destinoPersonalizado,
   });
+  registrarRutasSkillEnConfig(instalados.map((i) => i.ruta));
   console.log(`Skill triaje-qa instalada (${instalados.length} archivo(s)):`);
   for (const item of instalados) {
     console.log(`- [${item.agente} / ${item.ambito}] ${item.ruta}`);
   }
+}
+
+async function comandoDiagnostico(argv: readonly string[]): Promise<void> {
+  const args = parsearArgs(argv);
+  const res = await ejecutarDiagnostico({
+    ruta: primerValor(args, 'ruta'),
+  });
+  if (args.banderas.has('json')) {
+    console.log(JSON.stringify(res, null, 2));
+  } else {
+    console.log(`MesaDeQa v${res.version} (${res.commit}) — Diagnóstico en ${res.ruta}`);
+    for (const c of res.checks) {
+      const icono = c.estado === 'ok' ? '✓' : c.estado === 'aviso' ? '!' : c.estado === 'error' ? '✗' : '–';
+      console.log(`  [${icono}] ${c.nombre}: ${c.detalle}`);
+      if (c.causa) console.log(`      Causa: ${c.causa}`);
+      if (c.arreglo) console.log(`      Arreglo: ${c.arreglo}`);
+    }
+  }
+  if (!res.ok) process.exit(1);
+}
+
+async function comandoProbar(argv: readonly string[]): Promise<void> {
+  const args = parsearArgs(argv);
+  const real = args.banderas.has('real');
+  const borrar = args.banderas.has('borrar');
+  const res = await ejecutarPruebaQa({
+    ruta: primerValor(args, 'ruta'),
+    real,
+    borrar,
+  });
+  if (args.banderas.has('json')) {
+    console.log(JSON.stringify(res, null, 2));
+  } else {
+    console.log(`Prueba ${res.modo}: ${res.ok ? 'OK' : 'FALLÓ'} (${res.proyectoId} → ${res.destino})`);
+    console.log(`- Redacción de secretos: ${res.redaccionOk ? 'OK' : 'FALLÓ'}`);
+    console.log(`- Markdown generado: ${res.markdownBytes} bytes`);
+    if (res.tableroOk !== undefined) console.log(`- Tablero Project v2: ${res.tableroOk ? 'OK' : 'NO ENCONTRADO'}`);
+    if (res.issueUrl) console.log(`- Issue de prueba: ${res.issueUrl}`);
+    if (res.advertencia) console.log(`- Advertencia: ${res.advertencia}`);
+    if (res.comandosLimpieza && res.comandosLimpieza.length > 0 && !res.borrado) {
+      if (real && !borrar && process.stdin.isTTY) {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          const resp = (
+            await rl.question(
+              `¿Borrar este reporte de prueba ahora${res.issueNumero ? ` (#${res.issueNumero} y adjuntos)` : ''}? [s/N]: `,
+            )
+          )
+            .trim()
+            .toLowerCase();
+          if (resp === 's' || resp === 'si' || resp === 'sí' || resp === 'y') {
+            await borrarPruebaReal({
+              repoGithub: res.repoGithub,
+              mediaRelease: res.mediaRelease,
+              issueNumero: res.issueNumero,
+              assetsSubidos: res.assetsSubidos,
+              carpetaLocal: res.carpetaLocal,
+            });
+            res.borrado = true;
+          }
+        } finally {
+          rl.close();
+        }
+      }
+      if (!res.borrado) {
+        console.log('Para borrar este reporte de prueba:');
+        for (const cmd of res.comandosLimpieza) console.log(`  ${cmd}`);
+      }
+    }
+    if (res.borrado) console.log('- Reporte de prueba borrado.');
+  }
+  if (!res.ok) process.exit(1);
+}
+
+async function comandoInstalar(argv: readonly string[]): Promise<void> {
+  const args = parsearArgs(argv);
+  const agenteRaw = primerValor(args, 'agente');
+  const agentes = agenteRaw
+    ? agenteRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s): s is AgenteDestino => (TODOS_LOS_AGENTES as readonly string[]).includes(s))
+    : undefined;
+  const res = await ejecutarInstalar({
+    ruta: primerValor(args, 'ruta'),
+    aplicar: args.banderas.has('aplicar'),
+    agentes,
+    soloProyecto: args.banderas.has('solo-proyecto'),
+    destinoSkill: primerValor(args, 'destino'),
+    copiarExtension: primerValor(args, 'copiar-extension'),
+  });
+  if (args.banderas.has('json')) {
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+  console.log(res.plan.resumenRecomendacion);
+  console.log('Plan:');
+  for (const p of res.plan.pasos) {
+    console.log(`- [${p.automatico ? 'auto' : 'manual'}] ${p.id}: ${p.descripcion}`);
+    if (p.comando) console.log(`    ${p.comando}`);
+  }
+  if (res.aplicado) {
+    console.log('Acciones aplicadas:');
+    for (const a of res.accionesRealizadas) console.log(`  ✓ ${a}`);
+    for (const w of res.advertencias) console.log(`  ! ${w}`);
+  } else {
+    console.log('Ejecuta con `--aplicar` para aplicar los pasos automáticos.');
+  }
+  if (res.plan.snippetVite) {
+    console.log('\nBloque condicional para vite.config.*:\n' + res.plan.snippetVite);
+  }
+}
+
+async function comandoActualizar(argv: readonly string[]): Promise<void> {
+  const args = parsearArgs(argv);
+  const res = await ejecutarActualizar({
+    rutaProyecto: primerValor(args, 'ruta'),
+    simular: args.banderas.has('simular'),
+    omitirGit: args.banderas.has('omitir-git'),
+  });
+  if (args.banderas.has('json')) {
+    console.log(JSON.stringify(res, null, 2));
+    if (!res.ok) process.exit(1);
+    return;
+  }
+  if (!res.ok) {
+    console.error(`No se pudo actualizar: ${res.error}`);
+    if (res.arreglo) console.error(`Arreglo: ${res.arreglo}`);
+    process.exit(1);
+  }
+  if (res.simulado) {
+    console.log(`[--simular] MesaDeQa v${res.antes.version} (${res.antes.commit})`);
+    console.log('Acciones planeadas:');
+    for (const a of res.accionesPlaneadas) console.log(`  - ${a}`);
+  } else {
+    console.log(
+      `MesaDeQa actualizado: v${res.antes.version} (${res.antes.commit}) → v${res.despues.version} (${res.despues.commit})`,
+    );
+    for (const a of res.accionesEjecutadas) console.log(`  ✓ ${a}`);
+  }
+  if (res.avisosMigracion.length > 0) {
+    console.log('Avisos de migración en este proyecto:');
+    for (const w of res.avisosMigracion) console.log(`  ! ${w}`);
+  }
+  if (res.pasosManuales.length > 0) {
+    console.log('Pasos manuales:');
+    for (const p of res.pasosManuales) console.log(`  → ${p}`);
+  }
+}
+
+function comandoExtension(argv: readonly string[]): void {
+  const args = parsearArgs(argv);
+  const copiarA = primerValor(args, 'copiar-a');
+  if (copiarA) {
+    const meta = copiarExtensionA(copiarA);
+    console.log(`Extensión copiada a: ${meta.ruta} (v${meta.version}, commit ${meta.commit})`);
+    return;
+  }
+  const estado = evaluarCopiaExtension();
+  if (args.banderas.has('json')) {
+    console.log(JSON.stringify(estado, null, 2));
+    return;
+  }
+  console.log(`Extensión dist: v${estado.versionActual} (${estado.commitActual}) · WSL=${estado.esWsl}`);
+  if (estado.copia) {
+    console.log(`Copia registrada: ${estado.copia.ruta} (v${estado.copia.version}, ${estado.copia.commit})`);
+  }
+  if (estado.motivo) console.log(`Aviso: ${estado.motivo}`);
+  if (estado.arreglo) console.log(`Arreglo: ${estado.arreglo}`);
 }
 
 function imprimirAyuda(): void {
@@ -354,19 +531,31 @@ Uso:
     --project-owner <owner> --project-number <n> --columna <"Bandeja QA">
     --cabecera <nombre> --transcripcion <local|externa|ninguna>
     --ruta <dir> --escribir-local --simular --no-interactivo
+  mesa-qa diagnostico [--json] [--ruta <dir>]    Revisa Node, ffmpeg, gh, proyecto, tablero, Vite y extensión
+  mesa-qa probar [--simular | --real] [--borrar] Verifica el recorrido completo sin ensuciar el tablero
+  mesa-qa instalar [--json] [--aplicar]          Detecta el entorno, propone el plan y aplica pasos seguros
+    [--agente ...] [--solo-proyecto] [--destino <dir>] [--copiar-extension <ruta>]
+  mesa-qa actualizar [--simular] [--json]        Actualiza MesaDeQa (pull, install, build, extensión y skills)
+    [--ruta <dir>] [--omitir-git]
+  mesa-qa extension --copiar-a <ruta> | --estado Copia la extensión (soporta rutas Windows en WSL)
   mesa-qa setup-github [opciones]                Crea etiqueta, Release _qa-media y columna en Project v2
-    --repo <dueno/repo> [--etiqueta ...] [--release ...]
-    [--project-owner <owner> --project-number <n> --columna <"Bandeja QA">]
   mesa-qa instalar-skill [opciones]              Instala la skill triaje-qa para tu agente de IA
     --agente <antigravity|gemini|claude|codex|cursor|todos> [--proyecto <dir>]
     [--solo-proyecto] [--destino <carpeta>]
   mesa-qa proyectos                              Lista los proyectos registrados
-  mesa-qa mcp                                    Inicia el servidor MCP por stdio`);
+  mesa-qa mcp                                    Inicia el servidor MCP por stdio
+  mesa-qa --version                              Muestra versión y commit compilado`);
 }
 
 async function main(): Promise<void> {
   const comando = process.argv[2] ?? 'serve';
   const resto = process.argv.slice(3);
+
+  if (comando === '--version' || comando === '-v' || comando === 'version') {
+    const info = obtenerInfoCompilacion();
+    console.log(`MesaDeQa v${info.version} (${info.commit})`);
+    return;
+  }
 
   if (comando === '--help' || comando === '-h' || comando === 'help') {
     imprimirAyuda();
@@ -414,7 +603,34 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error(`Comando desconocido: ${comando}. Usa: serve | init | proyectos | setup-github | instalar-skill | mcp`);
+  if (comando === 'diagnostico') {
+    await comandoDiagnostico(resto);
+    return;
+  }
+
+  if (comando === 'probar') {
+    await comandoProbar(resto);
+    return;
+  }
+
+  if (comando === 'instalar') {
+    await comandoInstalar(resto);
+    return;
+  }
+
+  if (comando === 'actualizar') {
+    await comandoActualizar(resto);
+    return;
+  }
+
+  if (comando === 'extension') {
+    comandoExtension(resto);
+    return;
+  }
+
+  console.error(
+    `Comando desconocido: ${comando}. Usa: serve | init | diagnostico | probar | instalar | actualizar | extension | proyectos | setup-github | instalar-skill | mcp | --version`,
+  );
   process.exit(1);
 }
 

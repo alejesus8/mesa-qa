@@ -27,6 +27,7 @@ import {
 } from './config.js';
 import { ghDisponible, listarIssuesBandejaGithub, publicarEnGithub } from './destinos/github.js';
 import { guardarReporteLocal, listarReportesLocales } from './destinos/local.js';
+import { obtenerInfoCompilacion } from './info-compilacion.js';
 import { concatenarSegmentosWebm, ffmpegDisponible } from './procesar-video.js';
 import { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
 import { proveedorTranscripcionDisponible } from './transcribir.js';
@@ -35,7 +36,6 @@ export { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
 
 const execFileAsync = promisify(execFile);
 const LIMITE_CUERPO_BYTES = 90 * 1024 * 1024;
-const VERSION = '0.3.0';
 export const RUTA_MANIFIESTO_DEV = '/.well-known/mesa-qa.json';
 export const PREFIJO_MIDDLEWARE_DEV = '/__mesa-qa';
 const PATRON_ORIGEN_EXTENSION = /^(chrome-extension|moz-extension):\/\/([a-z0-9-]+)$/i;
@@ -352,10 +352,12 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
 
     if (metodo === 'GET' && ruta === '/salud') {
       const ffmpeg = await ffmpegDisponible();
+      const infoBuild = obtenerInfoCompilacion();
       monitorGh.refrescar();
       const cuerpo: EstadoServidor & { transcripcion: string } = {
         ok: true,
-        version: VERSION,
+        version: infoBuild.version,
+        commit: infoBuild.commit,
         ffmpeg,
         gh: monitorGh.estado(),
         transcripcion: proveedorTranscripcionDisponible(config.proyectos[0]?.transcripcion ?? 'local'),
@@ -623,6 +625,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto.id,
       extensionesPermitidas: [],
+      skillsInstaladas: [],
       proyectos: [cacheProyecto],
     };
   }
@@ -634,6 +637,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto?.id,
       extensionesPermitidas: [],
+      skillsInstaladas: [],
       proyectos: cacheProyecto ? [cacheProyecto] : [],
     }),
     publicarGithub: opciones.publicarGithub,
@@ -672,9 +676,11 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
             return;
           }
           const proyecto = config.proyectos[0];
+          const infoBuild = obtenerInfoCompilacion();
           monitorGh.refrescar();
           const manifiesto: ManifiestoProyectoDev = {
-            version: VERSION,
+            version: infoBuild.version,
+            commit: infoBuild.commit,
             proyecto: convertirAInfoProyecto(proyecto, '', config),
             endpointBase: PREFIJO_MIDDLEWARE_DEV,
             fuente: 'paquete-dev',
