@@ -142,3 +142,121 @@ export function agregarOActualizarProyecto(
     proyectos: [...otros, validado],
   };
 }
+
+export interface CambiosInitProyecto {
+  id: string;
+  nombre?: string;
+  rutaLocal?: string;
+  origenes?: string[];
+  respaldoLocal?: string;
+  cabecerasContexto?: string[];
+  destino?:
+    | {
+        tipo: 'github';
+        repo: string;
+        etiqueta?: string;
+        mediaRelease?: string;
+        project?: { owner: string; number: number; columna?: string };
+      }
+    | {
+        tipo: 'local';
+        carpeta?: string;
+      };
+}
+
+export interface DiferenciaCampo {
+  campo: string;
+  antes: unknown;
+  despues: unknown;
+}
+
+function registrarSiCambio(
+  cambios: DiferenciaCampo[],
+  campo: string,
+  antes: unknown,
+  despues: unknown,
+): void {
+  if (JSON.stringify(antes) !== JSON.stringify(despues)) {
+    cambios.push({ campo, antes, despues });
+  }
+}
+
+/**
+ * Combina los parámetros indicados en `mesa-qa init` con la entrada existente
+ * del mismo proyecto sin borrar campos no mencionados (por ejemplo
+ * `respaldoLocal`, `destino.project`, `cabecerasContexto` u `origenes`).
+ */
+export function combinarProyectoConExistente(
+  existente: ProyectoQa | undefined,
+  entrada: CambiosInitProyecto,
+): { proyecto: ProyectoQa; cambios: DiferenciaCampo[] } {
+  const rutaBase = entrada.rutaLocal ?? existente?.rutaLocal ?? process.cwd();
+  const nombre = entrada.nombre ?? existente?.nombre ?? entrada.id;
+  const origenes =
+    entrada.origenes && entrada.origenes.length > 0
+      ? entrada.origenes
+      : existente?.origenes ?? ['http://localhost:5173'];
+  const respaldoLocal = entrada.respaldoLocal ?? existente?.respaldoLocal;
+  const cabecerasContexto =
+    entrada.cabecerasContexto !== undefined
+      ? entrada.cabecerasContexto
+      : existente?.cabecerasContexto ?? [];
+
+  let destino: ProyectoQa['destino'];
+  if (!entrada.destino) {
+    destino = existente?.destino ?? {
+      tipo: 'local',
+      carpeta: join(rutaBase, '.mesa-qa', 'reportes'),
+    };
+  } else if (entrada.destino.tipo === 'github') {
+    const prevGh =
+      existente?.destino.tipo === 'github' &&
+      existente.destino.repo.toLowerCase() === entrada.destino.repo.toLowerCase()
+        ? existente.destino
+        : undefined;
+    const project = entrada.destino.project
+      ? {
+          owner: entrada.destino.project.owner,
+          number: entrada.destino.project.number,
+          columna: entrada.destino.project.columna ?? prevGh?.project?.columna ?? 'Bandeja QA',
+        }
+      : prevGh?.project;
+    destino = {
+      tipo: 'github',
+      repo: entrada.destino.repo,
+      etiqueta: entrada.destino.etiqueta ?? prevGh?.etiqueta ?? 'qa:entrada',
+      mediaRelease: entrada.destino.mediaRelease ?? prevGh?.mediaRelease ?? '_qa-media',
+      ...(project ? { project } : {}),
+    };
+  } else {
+    const prevLocal = existente?.destino.tipo === 'local' ? existente.destino : undefined;
+    destino = {
+      tipo: 'local',
+      carpeta: entrada.destino.carpeta ?? prevLocal?.carpeta ?? join(rutaBase, '.mesa-qa', 'reportes'),
+    };
+  }
+
+  const proyecto = esquemaProyecto.parse({
+    id: entrada.id,
+    nombre,
+    rutaLocal: rutaBase,
+    origenes,
+    ...(respaldoLocal !== undefined ? { respaldoLocal } : {}),
+    cabecerasContexto,
+    destino,
+  });
+
+  const cambios: DiferenciaCampo[] = [];
+  if (!existente) {
+    cambios.push({ campo: 'proyecto', antes: undefined, despues: proyecto });
+  } else {
+    registrarSiCambio(cambios, 'nombre', existente.nombre, proyecto.nombre);
+    registrarSiCambio(cambios, 'rutaLocal', existente.rutaLocal, proyecto.rutaLocal);
+    registrarSiCambio(cambios, 'origenes', existente.origenes, proyecto.origenes);
+    registrarSiCambio(cambios, 'respaldoLocal', existente.respaldoLocal, proyecto.respaldoLocal);
+    registrarSiCambio(cambios, 'cabecerasContexto', existente.cabecerasContexto, proyecto.cabecerasContexto);
+    registrarSiCambio(cambios, 'destino', existente.destino, proyecto.destino);
+  }
+
+  return { proyecto, cambios };
+}
