@@ -227,3 +227,173 @@ export async function listarIssuesBandejaGithub(
   );
   return JSON.parse(stdout) as Array<{ number: number; title: string; url: string; createdAt: string }>;
 }
+
+export interface OpcionesPrepararRepoGithub {
+  repo: string;
+  etiqueta?: string;
+  mediaRelease?: string;
+  project?: { owner: string; number: number; columna: string };
+}
+
+export interface ResultadoPrepararRepoGithub {
+  etiqueta: string;
+  mediaRelease: string;
+  columnaEstado: 'no-solicitada' | 'existente' | 'creada' | 'pendiente-manual';
+  detalleColumna?: string;
+}
+
+interface RespuestaProjectOpcionesCompletas {
+  data?: {
+    user?: {
+      projectV2?: {
+        id: string;
+        field?: {
+          id: string;
+          options: Array<{ id: string; name: string; color: string; description: string }>;
+        };
+      };
+    };
+    organization?: {
+      projectV2?: {
+        id: string;
+        field?: {
+          id: string;
+          options: Array<{ id: string; name: string; color: string; description: string }>;
+        };
+      };
+    };
+  };
+}
+
+/**
+ * Prepara un repositorio de GitHub para recibir reportes de MesaDeQa:
+ * 1) Asegura la etiqueta (`qa:entrada` por defecto).
+ * 2) Asegura el Release `_qa-media` fuera del historial Git.
+ * 3) Si se indica un Project v2, añade la columna solicitada al campo `Status`
+ *    conservando exactamente el `id`, `color` y `description` de cada opción existente.
+ */
+export async function prepararRepoGithub(
+  opciones: OpcionesPrepararRepoGithub,
+): Promise<ResultadoPrepararRepoGithub> {
+  const etiqueta = opciones.etiqueta?.trim() || 'qa:entrada';
+  const mediaRelease = opciones.mediaRelease?.trim() || '_qa-media';
+
+  await execFileAsync(
+    'gh',
+    [
+      'label',
+      'create',
+      etiqueta,
+      '-R',
+      opciones.repo,
+      '--color',
+      'FB923C',
+      '--description',
+      'Reportes crudos capturados con MesaDeQa',
+      '--force',
+    ],
+    { timeout: 20_000 },
+  );
+
+  await asegurarReleaseDeMedia(opciones.repo, mediaRelease);
+
+  if (!opciones.project) {
+    return { etiqueta, mediaRelease, columnaEstado: 'no-solicitada' };
+  }
+
+  const { owner, number, columna } = opciones.project;
+  const query = `query($owner:String!, $number:Int!) {
+    user(login: $owner) {
+      projectV2(number: $number) {
+        id
+        field(name: "Status") {
+          ... on ProjectV2SingleSelectField {
+            id
+            options { id name color description }
+          }
+        }
+      }
+    }
+    organization(login: $owner) {
+      projectV2(number: $number) {
+        id
+        field(name: "Status") {
+          ... on ProjectV2SingleSelectField {
+            id
+            options { id name color description }
+          }
+        }
+      }
+    }
+  }`;
+
+  const { stdout } = await execFileAsync(
+    'gh',
+    ['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `number=${number}`],
+    { timeout: 20_000 },
+  );
+  const parsed = JSON.parse(stdout) as RespuestaProjectOpcionesCompletas;
+  const project = parsed.data?.user?.projectV2 ?? parsed.data?.organization?.projectV2;
+  const field = project?.field;
+  if (!project?.id || !field?.id || !Array.isArray(field.options)) {
+    return {
+      etiqueta,
+      mediaRelease,
+      columnaEstado: 'pendiente-manual',
+      detalleColumna: `No se encontró el campo Status en el Project #${number} de ${owner}. Añade la columna "${columna}" manualmente.`,
+    };
+  }
+
+  const yaExiste = field.options.some((o) => o.name.toLowerCase() === columna.toLowerCase());
+  if (yaExiste) {
+    return { etiqueta, mediaRelease, columnaEstado: 'existente' };
+  }
+
+  // Conservamos id, color y description de cada opción existente para no borrar valores en ítems ya asignados.
+  const opcionesActualizadas = [
+    { name: columna, color: 'ORANGE', description: 'Reportes crudos de QA pendientes de triaje' },
+    ...field.options.map((o) => ({
+      id: o.id,
+      name: o.name,
+      color: o.color,
+      description: o.description ?? '',
+    })),
+  ];
+
+  const mutation = `mutation($input: UpdateProjectV2FieldInput!) {
+    updateProjectV2Field(input: $input) {
+      projectV2Field {
+        ... on ProjectV2SingleSelectField { id options { id name } }
+      }
+    }
+  }`;
+
+  // Ejecutar mutación con payload JSON por archivo temporal para evitar problemas de escape con descripciones.
+  const tempDir = mkdtempSync(join(tmpdir(), 'mesa-qa-proj-'));
+  try {
+    const payloadPath = join(tempDir, 'payload.json');
+    writeFileSync(
+      payloadPath,
+      JSON.stringify({
+        query: mutation,
+        variables: {
+          input: {
+            fieldId: field.id,
+            singleSelectOptions: opcionesActualizadas,
+          },
+        },
+      }),
+      'utf8',
+    );
+    await execFileAsync('gh', ['api', 'graphql', '--input', payloadPath], { timeout: 20_000 });
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  return {
+    etiqueta,
+    mediaRelease,
+    columnaEstado: 'creada',
+    detalleColumna: `Columna "${columna}" añadida al inicio de Status preservando ${field.options.length} opción(es) existente(s).`,
+  };
+}

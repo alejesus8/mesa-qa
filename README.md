@@ -1,48 +1,167 @@
 # MesaDeQa
 
-Herramienta **agnóstica** de QA visual para cualquier aplicación web (React, Vue, Svelte, Angular o HTML plano) conectada con GitHub Projects y agentes de IA (Claude Code y Antigravity).
+Herramienta **agnóstica y open source** de QA visual para cualquier aplicación web (React, Vue, Svelte, Angular, Next.js, Laravel, HTML plano, etc.), conectada con GitHub Projects y pensada para trabajar con **cualquier agente de IA**: **Google (Antigravity / Gemini CLI)**, **Anthropic (Claude Code)** y **OpenAI (Codex CLI / Cursor)**.
 
-Funciona en **dos modos combinables**:
-- **Cero-config (sin tocar el proyecto):** Extensión de Chrome/Edge + servidor global local (`127.0.0.1:4747`), enrutando cada URL a su repositorio GitHub mediante `~/.mesa-qa/config.json`.
-- **Con paquete dev en el proyecto (`@mesa-qa/vite` o `crearMiddlewareMesaQa`):** se instala solo en desarrollo (`apply: 'serve'`, **0 bytes en producción**) y expone `/.well-known/mesa-qa.json` + `/__mesa-qa/*` + `data-qa-origen="archivo.tsx:línea:Componente"`. La extensión lo autodescubre primero y cae al servidor global si no está instalado.
+- **Disparo en Frío (`Alt + C`)**: congela `:hover`, tooltips y menús desplegables en `0 ms` sin mover el mouse, toma PNG real y abre lienzo de pines numerados `① ② ③`.
+- **Replay de los últimos 30 s (`Alt + R`)**: buffer circular inmune a `F5`, timeline de marcas (recargas, peticiones HTTP, errores de consola y clics), cuadro a cuadro y recorte.
+- **Maqueta en Vivo (`Alt + M`)**: clon congelado del DOM (0 % riesgo para React/Vue) donde arrastras, reordenas, ajustas ancho/alineación, ocultas o editas textos y generas **Antes + Después + Diff estructural**.
+- **Señalar y Hablar (`Alt + V`)**: video + micrófono + barra con **Punto (`① ② ③`)**, **Área (`▭` captura todos los elementos internos)**, **Láser** y `Shift + arrastrar`, sincronizados con tu voz.
 
-## Paquetes
+---
 
-1. **`packages/shared` (`@mesa-qa/shared`)**: esquemas Zod, tipos de reporte y redacción automática de secretos/cabeceras.
-2. **`packages/server` (`@mesa-qa/server`)**: motor HTTP reutilizable (`crearMiddlewareMesaQa` y servidor global `127.0.0.1:4747`), `ffmpeg` (concat de replay, fotogramas PNG y extracción `audio.ogg`), transcripción gratuita opcional, destinos (`github` y `local`), CLI y servidor MCP (`stdio`).
-3. **`packages/vite-plugin` (`@mesa-qa/vite`)**: plugin dev de Vite que estampa `data-qa-origen` y monta el middleware `/.well-known/mesa-qa.json` + `/__mesa-qa/*`.
-4. **`packages/extension`**: extensión Manifest V3 para Chrome/Edge (Vanilla TS + Shadow DOM) con popup de estado/GitHub y los 4 modos:
-   - **`Alt + C` — Disparo en Frío**: congela `:hover`, tooltips y menús desplegables en `0 ms` sin mover el mouse, toma PNG real y abre lienzo de pines numerados `① ② ③`.
-   - **`Alt + R` — Rescatar últimos 30 s**: buffer circular en Offscreen Document inmune a `F5`, timeline de marcas (`F5`, HTTP, consola, clics), cuadro a cuadro y recorte.
-   - **`Alt + M` — Maqueta en Vivo**: clon congelado del DOM (0 % riesgo para React/Vue) donde arrastras, reordenas, ajustas ancho/alineación, ocultas o editas textos y generas **Antes + Después + Diff estructural**.
-   - **`Alt + V` — Señalar y Hablar**: video + micrófono + barra con **Punto (`① ② ③`)**, **Área (`▭` captura todos los elementos internos)**, **Láser** y `Shift + arrastrar`, sincronizados con tu voz.
-5. **`skills/triaje-qa/SKILL.md`**: protocolo global para que Claude o Antigravity procesen `Bandeja QA`, agrupen reportes y creen tarjetas oficiales en `Backlog`.
+## Instalar con tu IA en 1 comando
 
-## Uso rápido en 3 pasos
+No importa si usas **Google (Antigravity / Gemini CLI)**, **Claude (Claude Code)** u **OpenAI (Codex / Cursor)**. Pégale este prompt en la raíz de tu proyecto:
 
-1. Arranca el servidor local en WSL:
-   ```bash
-   export PATH="$HOME/.nvm/versions/node/v24.1.0/bin:$PATH"
-   pnpm --dir /var/www/mesa-qa servir
-   ```
-2. Carga la extensión en Chrome/Edge (`chrome://extensions` → **Modo de desarrollador** → **Cargar descomprimida**):
-   `\\wsl.localhost\Ubuntu-24.04\var\www\mesa-qa\packages\extension\dist`
-3. Abre tu proyecto (`localhost:5173`, `ceiba.test`, etc.), revisa el popup (debe mostrar el proyecto y destino GitHub) y usa `Alt+C`, `Alt+R`, `Alt+M` o `Alt+V`.
+```text
+Instala e integra MesaDeQa en este proyecto siguiendo exactamente el protocolo de https://raw.githubusercontent.com/alejesus8/mesa-qa/main/INSTALAR-CON-IA.md. Detecta mi stack, registra el proyecto, configura GitHub (o modo local si no hay gh), instala la skill triaje-qa y el MCP para tu propio ecosistema, y verifica que todo responda OK.
+```
 
-## Transcripción gratuita opcional (`Alt + V`)
+Versión ultra-corta:
 
-Sin configurar nada, `MesaDeQa` combina **`Web Speech API` (`es-CO`)** en vivo + **`audio.ogg`** adjunto (para que Antigravity o Claude escuchen/transcriban el audio durante `triaje-qa`). Si quieres transcripción automática de mayor precisión en el servidor:
+```text
+Instala MesaDeQa aquí siguiendo https://raw.githubusercontent.com/alejesus8/mesa-qa/main/INSTALAR-CON-IA.md
+```
 
-- **Groq Whisper (tier gratuito generoso):** `export GROQ_API_KEY=...`
-- **Gemini 2.5 Flash (tier gratuito):** `export GEMINI_API_KEY=...`
-- **Whisper local (100 % offline):** `export MESA_QA_WHISPER_BIN=/ruta/a/whisper`
+---
 
-## Conectar la extensión a GitHub
+## Dos modos combinables
 
-La extensión **nunca guarda tu token de GitHub**: delega las subidas al CLI **`gh` autenticado en WSL** (`gh auth status`, scopes `repo` y `project`). Cada proyecto en `~/.mesa-qa/config.json` o `.mesa-qa.json` declara sus `origenes` y su `destino.repo` + `project`, así la extensión sabe automáticamente a qué repo y columna (`Bandeja QA`) enviar cada captura según la URL.
+1. **Cero-config (sin tocar tu proyecto):** extensión de Chrome/Edge + servidor local global (`127.0.0.1:4747`). Enruta automáticamente cada URL a su repositorio GitHub mediante `~/.mesa-qa/config.json`.
+   - **Nivel 2** automático en React (Fiber), Vue 3 y Svelte.
+   - **Nivel 1** automático en cualquier web (DOM, selector, estilos, red y consola).
+2. **Con paquete dev (`@mesa-qa/vite` o `crearMiddlewareMesaQa`):** solo en desarrollo (`apply: 'serve'`, **0 bytes en producción**). Expone `/.well-known/mesa-qa.json`, `/__mesa-qa/*` y estampa **Nivel 3** (`data-qa-origen="archivo.tsx:línea:Componente"`). La extensión lo autodescubre primero y cae al servidor global si no está presente.
 
-## Registrar otro proyecto
+---
+
+## Compatibilidad por proveedor de IA
+
+| Ecosistema | Skill `triaje-qa` | Servidor MCP | Voz (`Alt + V`) |
+|---|---|---|---|
+| **Google** (Antigravity / Gemini CLI) | `~/.gemini/antigravity/skills/triaje-qa/SKILL.md` o `~/.gemini/skills/triaje-qa/SKILL.md` | `mcpServers.mesa-qa` en `~/.gemini/settings.json` | Lectura nativa de `audio.ogg`/`video.webm` + `GEMINI_API_KEY` opcional |
+| **Anthropic** (Claude Code) | `~/.claude/skills/triaje-qa/SKILL.md` | `claude mcp add mesa-qa -- node <ruta>/cli.js mcp` | `Web Speech API` + `GROQ_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / Whisper local opcional |
+| **OpenAI** (Codex CLI / Cursor) | `~/.codex/skills/triaje-qa/SKILL.md` o `.cursor/rules/triaje-qa.mdc` | `~/.codex/config.toml` o `.cursor/mcp.json` | `OPENAI_API_KEY` (`whisper-1` o `OPENAI_TRANSCRIBE_MODEL`) + `Web Speech API` |
+
+---
+
+## Instalación manual paso a paso
+
+### Requisitos
+- **Node.js >= 22** y **pnpm**
+- **ffmpeg** (para Replay 30 s, extracción de fotogramas PNG y audio `.ogg`)
+- **GitHub CLI (`gh`)** autenticado con scopes `repo` y `project` *(opcional: si no lo usas, todo se guarda en local)*
+
+### 1. Clonar y compilar
 
 ```bash
-pnpm --dir /var/www/mesa-qa init-proyecto
+git clone https://github.com/alejesus8/mesa-qa.git ~/.mesa-qa-app
+pnpm --dir ~/.mesa-qa-app install
+pnpm --dir ~/.mesa-qa-app build
 ```
+
+### 2. Cargar la extensión en Chrome o Edge
+
+**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.1.0.zip` desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
+
+**Opción desde código:** usa la carpeta `~/.mesa-qa-app/packages/extension/dist`.
+
+Luego abre `chrome://extensions` (o `edge://extensions`) → activa **Modo de desarrollador** → **Cargar descomprimida** y elige esa carpeta.
+
+### 3. Registrar tu proyecto y preparar GitHub
+
+Dentro de la carpeta de tu proyecto:
+
+```bash
+# Modo interactivo
+node ~/.mesa-qa-app/packages/server/dist/cli.js init
+
+# O no interactivo
+node ~/.mesa-qa-app/packages/server/dist/cli.js init \
+  --id mi-app \
+  --nombre "Mi App" \
+  --origen http://localhost:5173 \
+  --repo tu-usuario/mi-app \
+  --project-owner tu-usuario \
+  --project-number 1 \
+  --columna "Bandeja QA"
+
+# Prepara etiqueta qa:entrada, Release _qa-media y columna Bandeja QA (conservando IDs existentes)
+node ~/.mesa-qa-app/packages/server/dist/cli.js setup-github \
+  --repo tu-usuario/mi-app \
+  --project-owner tu-usuario \
+  --project-number 1
+```
+
+*(Si no usas GitHub, cambia `--repo ...` por `--local ./.mesa-qa/reportes`.)*
+
+### 4. Instalar la skill `triaje-qa` para tu IA
+
+```bash
+node ~/.mesa-qa-app/packages/server/dist/cli.js instalar-skill --agente todos --proyecto "$(pwd)"
+```
+
+También puedes filtrar por ecosistema: `--agente antigravity`, `gemini`, `claude`, `codex` o `cursor`.
+
+### 5. Arrancar el servidor local y empezar a capturar
+
+```bash
+node ~/.mesa-qa-app/packages/server/dist/cli.js serve
+```
+
+Abre tu aplicación en el navegador, verifica en el popup de la extensión que detectó tu proyecto y usa `Alt+C`, `Alt+R`, `Alt+M` o `Alt+V`.
+
+---
+
+## Transcripción de voz (`Alt + V`)
+
+Sin ninguna API key, MesaDeQa ya captura subtítulos en vivo con **`Web Speech API` (`es-CO`)** y adjunta `audio.ogg` + `video.webm`. Si quieres transcripción automática de mayor precisión en el servidor, exporta cualquiera de estas variables antes de arrancar `serve`:
+
+1. **Groq Whisper (tier gratuito generoso):** `export GROQ_API_KEY=...`
+2. **Gemini 2.5 Flash (tier gratuito):** `export GEMINI_API_KEY=...`
+3. **OpenAI Audio Transcriptions:** `export OPENAI_API_KEY=...` *(usa `whisper-1` por defecto; personalizable con `OPENAI_TRANSCRIBE_MODEL`)*
+4. **Whisper local (100 % offline):** `export MESA_QA_WHISPER_BIN=/ruta/a/whisper`
+
+---
+
+## Flujo de triaje con tu IA
+
+1. Mientras navegas tu app, cada reporte llega automáticamente a tu columna **`Bandeja QA`** en GitHub (con etiqueta `qa:entrada` y adjuntos en el Release `_qa-media`, sin ensuciar el historial Git) o a tu carpeta local.
+2. Cuando termines la ronda de pruebas, dile a tu agente (Antigravity, Gemini, Claude, Codex o Cursor):
+   > **"Procesa la Bandeja QA"**
+3. La IA lee las capturas, fotogramas, diffs de maqueta y transcripciones, los cruza contra tu código real, agrupa los que comparten causa raíz, crea las tarjetas oficiales en `Backlog` y cierra los reportes crudos enlazándolos.
+
+---
+
+## Seguridad y privacidad
+
+- La extensión **nunca guarda tu token de GitHub**: delega las subidas a `gh` autenticado en tu máquina.
+- `packages/shared/src/redaccion.ts` **redacta automáticamente** `authorization`, `cookie`, `set-cookie`, `x-api-key`, JWTs, tokens `Bearer` y asignaciones de claves/contraseñas antes de guardar o publicar cualquier reporte.
+- Solo se conservan cabeceras explícitamente declaradas en `cabecerasContexto` (por ejemplo `x-tenant-id`).
+
+---
+
+## Referencia rápida del CLI
+
+| Comando | Qué hace |
+|---|---|
+| `mesa-qa serve` | Arranca el servidor local en `127.0.0.1:4747` |
+| `mesa-qa init [flags]` | Registra un proyecto (interactivo o con `--id`, `--origen`, `--repo` / `--local`) |
+| `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
+| `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` para Antigravity, Gemini CLI, Claude Code, Codex y Cursor |
+| `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |
+| `mesa-qa mcp` | Inicia el servidor MCP (`stdio`) con `listar_bandeja_qa`, `leer_reporte_qa` y `registrar_proyecto_qa` |
+
+---
+
+## Arquitectura del monorepo
+
+- `packages/shared` (`@mesa-qa/shared`): esquemas Zod, protocolo y redacción de secretos.
+- `packages/server` (`@mesa-qa/server`): servidor HTTP, `crearMiddlewareMesaQa`, `ffmpeg`, transcripción multi-proveedor, destinos `github`/`local`, CLI y MCP.
+- `packages/vite-plugin` (`@mesa-qa/vite`): plugin dev de Vite con `data-qa-origen`.
+- `packages/extension`: extensión Manifest V3 (Vanilla TS + Shadow DOM + Offscreen Document).
+- `skills/triaje-qa/SKILL.md`: skill agnóstica de triaje.
+- `INSTALAR-CON-IA.md`: protocolo de autoinstalación para agentes de IA.
+
+## Licencia
+
+[MIT](./LICENSE)

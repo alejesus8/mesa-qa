@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 export type ProveedorTranscripcion =
   | 'groq-whisper'
   | 'gemini'
+  | 'openai-whisper'
   | 'whisper-local'
   | 'web-speech+ia';
 
@@ -26,6 +27,7 @@ export interface ResultadoTranscripcion {
 export function proveedorTranscripcionDisponible(): ProveedorTranscripcion {
   if (process.env.GROQ_API_KEY?.trim()) return 'groq-whisper';
   if (process.env.GEMINI_API_KEY?.trim()) return 'gemini';
+  if (process.env.OPENAI_API_KEY?.trim()) return 'openai-whisper';
   if (process.env.MESA_QA_WHISPER_BIN?.trim()) return 'whisper-local';
   return 'web-speech+ia';
 }
@@ -132,12 +134,50 @@ async function transcribirConGemini(rutaAudio: string, apiKey: string): Promise<
     .filter((s) => s.texto.length > 0);
 }
 
+async function transcribirConOpenai(rutaAudio: string, apiKey: string): Promise<SegmentoTranscrito[]> {
+  const buffer = readFileSync(rutaAudio);
+  const modelo = process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || 'whisper-1';
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: 'audio/ogg' }), 'audio.ogg');
+  form.append('model', modelo);
+  form.append('language', 'es');
+  form.append('response_format', 'verbose_json');
+
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey}` },
+    body: form,
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!res.ok) {
+    throw new Error(`OpenAI respondió HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    text?: string;
+    segments?: Array<{ start?: number; end?: number; text?: string }>;
+  };
+  if (Array.isArray(data.segments) && data.segments.length > 0) {
+    return data.segments
+      .map((s) => ({
+        inicioSeg: Number(s.start ?? 0),
+        finSeg: Number(s.end ?? s.start ?? 0),
+        texto: String(s.text ?? '').trim(),
+      }))
+      .filter((s) => s.texto.length > 0);
+  }
+  if (data.text?.trim()) {
+    return [{ inicioSeg: 0, finSeg: 0, texto: data.text.trim() }];
+  }
+  return [];
+}
+
 /**
- * Cadena opcional y gratuita de transcripción:
+ * Cadena opcional multi-proveedor de transcripción (Google, OpenAI, Groq y offline):
  * 1) Groq Whisper (`GROQ_API_KEY`)
  * 2) Gemini 2.5 Flash (`GEMINI_API_KEY`)
- * 3) Whisper local (`MESA_QA_WHISPER_BIN` en entorno offline)
- * 4) Fallback `web-speech+ia`: conserva subtítulos del navegador + `audio.ogg` para que Antigravity/Claude lo transcriban en `triaje-qa`.
+ * 3) OpenAI Audio Transcriptions (`OPENAI_API_KEY`, modelo `OPENAI_TRANSCRIBE_MODEL` o `whisper-1`)
+ * 4) Whisper local (`MESA_QA_WHISPER_BIN` en entorno offline)
+ * 5) Fallback `web-speech+ia`: conserva subtítulos del navegador + `audio.ogg` para que tu agente de IA lo transcriba en `triaje-qa`.
  */
 export async function transcribirAudioGratuito(rutaAudio: string): Promise<ResultadoTranscripcion> {
   const groqKey = process.env.GROQ_API_KEY?.trim();
@@ -156,7 +196,17 @@ export async function transcribirAudioGratuito(rutaAudio: string): Promise<Resul
       const segmentos = await transcribirConGemini(rutaAudio, geminiKey);
       if (segmentos.length > 0) return { proveedor: 'gemini', segmentos };
     } catch {
-      // Continuar al fallback.
+      // Continuar al siguiente proveedor.
+    }
+  }
+
+  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  if (openaiKey) {
+    try {
+      const segmentos = await transcribirConOpenai(rutaAudio, openaiKey);
+      if (segmentos.length > 0) return { proveedor: 'openai-whisper', segmentos };
+    } catch {
+      // Continuar al siguiente proveedor.
     }
   }
 

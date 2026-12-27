@@ -11,6 +11,7 @@ import {
   resolverProyectoPorUrl,
 } from './config.js';
 import { formatearIssueMarkdown } from './formatear-issue.js';
+import { instalarSkillEnDestino } from './instalar-skill.js';
 import {
   calcularMarcasDeFotogramas,
   concatenarSegmentosWebm,
@@ -18,7 +19,11 @@ import {
   rutaFfmpeg,
 } from './procesar-video.js';
 import { crearMiddlewareMesaQa, iniciarServidorMesaQa } from './servidor.js';
-import { alinearMarcasConSenales, extraerAudioOgg } from './transcribir.js';
+import {
+  alinearMarcasConSenales,
+  extraerAudioOgg,
+  proveedorTranscripcionDisponible,
+} from './transcribir.js';
 
 const execFileAsync = promisify(execFile);
 const temporales: string[] = [];
@@ -40,25 +45,25 @@ describe('config y enrutamiento', () => {
   const config = esquemaConfigMesaQa.parse({
     proyectos: [
       {
-        id: 'ceiba',
-        nombre: 'Ceiba',
-        rutaLocal: '/var/www/ceiba',
-        origenes: ['http://localhost:5173', 'http://ceiba.test'],
-        cabecerasContexto: ['ceiba-empresa'],
+        id: 'mi-app',
+        nombre: 'Mi App',
+        rutaLocal: '/ruta/a/mi-app',
+        origenes: ['http://localhost:5173', 'http://mi-app.test'],
+        cabecerasContexto: ['x-tenant-id'],
         destino: {
           tipo: 'github',
-          repo: 'alejesus8/ceiba',
+          repo: 'tu-usuario/mi-app',
           etiqueta: 'qa:entrada',
           mediaRelease: '_qa-media',
-          project: { owner: 'alejesus8', number: 2, columna: 'Bandeja QA' },
+          project: { owner: 'tu-usuario', number: 2, columna: 'Bandeja QA' },
         },
       },
     ],
   });
 
   it('enruta por origen exacto y devuelve undefined para desconocidos sin porDefecto', () => {
-    expect(resolverProyectoPorUrl(config, 'http://localhost:5173/rrhh/empleados')?.id).toBe('ceiba');
-    expect(resolverProyectoPorUrl(config, 'http://ceiba.test/inicio')?.id).toBe('ceiba');
+    expect(resolverProyectoPorUrl(config, 'http://localhost:5173/panel/usuarios')?.id).toBe('mi-app');
+    expect(resolverProyectoPorUrl(config, 'http://mi-app.test/inicio')?.id).toBe('mi-app');
     expect(resolverProyectoPorUrl(config, 'http://localhost:3000/otra')).toBeUndefined();
   });
 
@@ -93,8 +98,8 @@ describe('formatearIssueMarkdown', () => {
         url: 'http://localhost:5173/rrhh/empleado',
         viewport: { ancho: 1440, alto: 900, escala: 1 },
         userAgent: 'Chrome',
-        proyectoId: 'ceiba',
-        cabecerasContexto: { 'ceiba-empresa': 'emp-1' },
+        proyectoId: 'mi-app',
+        cabecerasContexto: { 'x-tenant-id': 'org-1' },
         pines: [{ numero: 1, x: 50, y: 40, nota: 'Alinear con título', elemento: el }],
         operacionesMaqueta: [
           {
@@ -133,7 +138,7 @@ describe('formatearIssueMarkdown', () => {
       },
       {
         carpetaLocal: '/tmp/qa/qa-test-01',
-        repo: 'alejesus8/ceiba',
+        repo: 'tu-usuario/mi-app',
         mediaRelease: '_qa-media',
         assetsSubidos: ['qa-test-01-antes.png', 'qa-test-01-despues.png'],
       },
@@ -193,7 +198,7 @@ describe('servidor HTTP MesaDeQa', () => {
           nombre: 'Proyecto Demo',
           rutaLocal: dir,
           origenes: ['http://localhost:5173'],
-          cabecerasContexto: ['ceiba-empresa'],
+          cabecerasContexto: ['x-tenant-id'],
           destino: { tipo: 'local', carpeta: dir },
         },
       ],
@@ -227,7 +232,7 @@ describe('servidor HTTP MesaDeQa', () => {
             tipo: 'error',
             url: 'http://localhost:5173/inicio',
             viewport: { ancho: 1280, alto: 720, escala: 1 },
-            cabecerasContexto: { cookie: 'sesion=123', 'ceiba-empresa': 'emp-1' },
+            cabecerasContexto: { cookie: 'sesion=123', 'x-tenant-id': 'org-1' },
             pines: [],
             operacionesMaqueta: [],
             marcasDeVoz: [],
@@ -242,7 +247,7 @@ describe('servidor HTTP MesaDeQa', () => {
       const guardado = readFileSync(join(repJson.carpetaLocal, 'reporte.json'), 'utf8');
       expect(guardado).not.toContain('SECRETO_REAL');
       expect(guardado).not.toContain('sesion=123');
-      expect(guardado).toContain('emp-1');
+      expect(guardado).toContain('org-1');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -352,5 +357,61 @@ describe('transcripción, alineación de gestos y middleware dev', () => {
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
+  });
+});
+
+describe('multi-IA: proveedor de transcripción e instalación de skill', () => {
+  it('selecciona el proveedor según la cadena Groq -> Gemini -> OpenAI -> Whisper local -> web-speech+ia', () => {
+    const claves = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'MESA_QA_WHISPER_BIN'] as const;
+    const previas = Object.fromEntries(claves.map((k) => [k, process.env[k]]));
+
+    try {
+      for (const k of claves) delete process.env[k];
+      expect(proveedorTranscripcionDisponible()).toBe('web-speech+ia');
+
+      process.env.MESA_QA_WHISPER_BIN = '/usr/local/bin/whisper';
+      expect(proveedorTranscripcionDisponible()).toBe('whisper-local');
+
+      process.env.OPENAI_API_KEY = 'prueba-openai';
+      expect(proveedorTranscripcionDisponible()).toBe('openai-whisper');
+
+      process.env.GEMINI_API_KEY = 'prueba-gemini';
+      expect(proveedorTranscripcionDisponible()).toBe('gemini');
+
+      process.env.GROQ_API_KEY = 'prueba-groq';
+      expect(proveedorTranscripcionDisponible()).toBe('groq-whisper');
+    } finally {
+      for (const k of claves) {
+        if (previas[k] === undefined) {
+          delete process.env[k];
+        } else {
+          process.env[k] = previas[k];
+        }
+      }
+    }
+  });
+
+  it('instala triaje-qa en las rutas estándar de Google, Claude, OpenAI Codex y Cursor', () => {
+    const homeTmp = crearTempDir();
+    const proyectoTmp = crearTempDir();
+    const contenido = '---\nname: triaje-qa\ndescription: demo\n---\n\n# Triaje Demo\n';
+
+    const instalados = instalarSkillEnDestino({
+      agentes: ['antigravity', 'gemini', 'claude', 'codex', 'cursor'],
+      homeDir: homeTmp,
+      proyectoDir: proyectoTmp,
+      contenidoSkill: contenido,
+    });
+
+    expect(instalados).toHaveLength(10);
+    expect(existsSync(join(homeTmp, '.gemini', 'antigravity', 'skills', 'triaje-qa', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(homeTmp, '.gemini', 'skills', 'triaje-qa', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(homeTmp, '.claude', 'skills', 'triaje-qa', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(homeTmp, '.codex', 'skills', 'triaje-qa', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(proyectoTmp, '.agents', 'skills', 'triaje-qa', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(proyectoTmp, '.cursor', 'rules', 'triaje-qa.mdc'))).toBe(true);
+    const mdc = readFileSync(join(proyectoTmp, '.cursor', 'rules', 'triaje-qa.mdc'), 'utf8');
+    expect(mdc).toContain('alwaysApply: false');
+    expect(mdc).toContain('# Triaje Demo');
   });
 });

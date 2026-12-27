@@ -9,10 +9,10 @@ describe('redaccion', () => {
         Cookie: 'better-auth.session_token=abc123',
         'Set-Cookie': 'sid=xyz; HttpOnly',
         'X-Api-Key': 'llave-privada',
-        'Ceiba-Empresa': 'emp-001',
+        'X-Tenant-Id': 'org-001',
         'X-Otra-Cabecera': 'no-debe-salir',
       },
-      ['ceiba-empresa'],
+      ['x-tenant-id'],
     );
 
     expect(resultado).toEqual({
@@ -20,7 +20,7 @@ describe('redaccion', () => {
       cookie: MARCA_REDACTADO,
       'set-cookie': MARCA_REDACTADO,
       'x-api-key': MARCA_REDACTADO,
-      'ceiba-empresa': 'emp-001',
+      'x-tenant-id': 'org-001',
     });
     expect(resultado['x-otra-cabecera']).toBeUndefined();
   });

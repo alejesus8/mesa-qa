@@ -20,7 +20,7 @@ export const MARCA_REDACTADO = '[REDACTADO]';
 
 /**
  * Conserva solo cabeceras explícitamente permitidas como contexto del proyecto
- * (por ejemplo `ceiba-empresa` o `x-tenant-id`) y redacta o descarta siempre
+ * (por ejemplo `x-org-id` o `x-tenant-id`) y redacta o descarta siempre
  * cualquier cabecera de autenticación o sesión.
  */
 export function redactarCabeceras(
