@@ -3,13 +3,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   esOrigenDeDesarrollo,
   esquemaConfigMesaQa,
   resolverProyectoPorUrl,
 } from './config.js';
+import { parsearEstadoProjectV2, QUERY_ESTADO_PROJECT_V2 } from './destinos/github.js';
 import { formatearIssueMarkdown } from './formatear-issue.js';
 import { instalarSkillEnDestino } from './instalar-skill.js';
 import {
@@ -413,5 +414,355 @@ describe('multi-IA: proveedor de transcripción e instalación de skill', () => 
     const mdc = readFileSync(join(proyectoTmp, '.cursor', 'rules', 'triaje-qa.mdc'), 'utf8');
     expect(mdc).toContain('alwaysApply: false');
     expect(mdc).toContain('# Triaje Demo');
+  });
+});
+
+function peticionRaw(
+  puerto: number,
+  opciones: {
+    metodo?: string;
+    ruta: string;
+    headers?: Record<string, string>;
+    cuerpo?: string;
+  },
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port: puerto,
+        method: opciones.metodo ?? 'GET',
+        path: opciones.ruta,
+        headers: opciones.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (opciones.cuerpo !== undefined) req.write(opciones.cuerpo);
+    req.end();
+  });
+}
+
+describe('regresión Falla 1: GitHub Project v2 en cuentas personales y organizaciones', () => {
+  it('usa repositoryOwner en la consulta GraphQL y parsea opciones completas', () => {
+    expect(QUERY_ESTADO_PROJECT_V2).toContain('repositoryOwner(login: $owner)');
+    expect(QUERY_ESTADO_PROJECT_V2).not.toContain('user(login:');
+    expect(QUERY_ESTADO_PROJECT_V2).not.toContain('organization(login:');
+
+    const muestra = JSON.stringify({
+      data: {
+        repositoryOwner: {
+          projectV2: {
+            id: 'PVT_demo',
+            field: {
+              id: 'PVTSSF_demo',
+              options: [
+                { id: 'opt1', name: 'Bandeja QA', color: 'ORANGE', description: 'Entrada' },
+                { id: 'opt2', name: 'Backlog', color: 'GRAY', description: 'Pendientes' },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const estado = parsearEstadoProjectV2(muestra);
+    expect(estado).toEqual({
+      projectId: 'PVT_demo',
+      fieldId: 'PVTSSF_demo',
+      options: [
+        { id: 'opt1', name: 'Bandeja QA', color: 'ORANGE', description: 'Entrada' },
+        { id: 'opt2', name: 'Backlog', color: 'GRAY', description: 'Pendientes' },
+      ],
+    });
+  });
+
+  it('propaga advertencia si GitHub creó el Issue pero no pudo moverlo al tablero', async () => {
+    const dir = crearTempDir();
+    const config = esquemaConfigMesaQa.parse({
+      carpetaPorDefecto: dir,
+      proyectos: [
+        {
+          id: 'mi-app',
+          nombre: 'Mi App',
+          rutaLocal: dir,
+          origenes: ['http://localhost:5173'],
+          destino: {
+            tipo: 'github',
+            repo: 'tu-usuario/mi-app',
+            etiqueta: 'qa:entrada',
+            mediaRelease: '_qa-media',
+            project: { owner: 'tu-usuario', number: 1, columna: 'Bandeja QA' },
+          },
+        },
+      ],
+    });
+
+    const { server, puerto } = await iniciarServidorMesaQa({
+      puerto: 0,
+      obtenerConfig: () => config,
+      publicarGithub: async () => ({
+        issueUrl: 'https://github.com/tu-usuario/mi-app/issues/99',
+        issueNumero: 99,
+        assetsSubidos: [],
+        advertencia: 'La columna "Bandeja QA" no existe en Status.',
+      }),
+    });
+
+    try {
+      const resp = await peticionRaw(puerto, {
+        metodo: 'POST',
+        ruta: '/reportar',
+        headers: { 'content-type': 'application/json' },
+        cuerpo: JSON.stringify({
+          reporte: {
+            id: 'qa-adv-01',
+            creadoEn: '2026-12-27T18:00:00Z',
+            modo: 'frio',
+            titulo: 'Prueba advertencia',
+            descripcion: 'Detalle',
+            tipo: 'error',
+            url: 'http://localhost:5173/inicio',
+            viewport: { ancho: 1280, alto: 720, escala: 1 },
+            cabecerasContexto: {},
+            pines: [],
+            operacionesMaqueta: [],
+            marcasDeVoz: [],
+            telemetria: [],
+          },
+          adjuntosBase64: {},
+        }),
+      });
+      expect(resp.status).toBe(200);
+      const data = JSON.parse(resp.body) as { issueUrl?: string; advertencia?: string };
+      expect(data.issueUrl).toBe('https://github.com/tu-usuario/mi-app/issues/99');
+      expect(data.advertencia).toContain('Bandeja QA');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('regresión Falla 2: blindaje HTTP contra páginas web abiertas en el navegador', () => {
+  it('bloquea páginas externas, CSRF no-cors, Origin null, localhost web y DNS rebinding', async () => {
+    const dir = crearTempDir();
+    const config = esquemaConfigMesaQa.parse({
+      carpetaPorDefecto: dir,
+      proyectos: [
+        {
+          id: 'mi-app',
+          nombre: 'Mi App',
+          rutaLocal: dir,
+          origenes: ['http://localhost:5173'],
+          destino: { tipo: 'local', carpeta: dir },
+        },
+      ],
+    });
+
+    const { server, puerto } = await iniciarServidorMesaQa({
+      puerto: 0,
+      obtenerConfig: () => config,
+    });
+
+    try {
+      // Página web externa intentando leer bandeja, salud, preflight y crear reporte
+      for (const caso of [
+        { metodo: 'GET', ruta: '/bandeja' },
+        { metodo: 'GET', ruta: '/salud' },
+        { metodo: 'OPTIONS', ruta: '/reportar' },
+        { metodo: 'POST', ruta: '/reportar' },
+      ]) {
+        const res = await peticionRaw(puerto, {
+          metodo: caso.metodo,
+          ruta: caso.ruta,
+          headers: { origin: 'https://sitio-malicioso.example', 'content-type': 'application/json' },
+          cuerpo: caso.metodo === 'POST' ? '{}' : undefined,
+        });
+        expect(res.status).toBe(403);
+        expect(res.headers['access-control-allow-origin']).toBeUndefined();
+      }
+
+      // Ataque CSRF no-cors con text/plain
+      const csrf = await peticionRaw(puerto, {
+        metodo: 'POST',
+        ruta: '/reportar',
+        headers: {
+          origin: 'https://sitio-malicioso.example',
+          'content-type': 'text/plain',
+          'sec-fetch-site': 'cross-site',
+          'sec-fetch-mode': 'no-cors',
+        },
+        cuerpo: JSON.stringify({ reporte: { id: 'csrf-malo' } }),
+      });
+      expect(csrf.status).toBe(403);
+      expect(existsSync(join(dir, 'csrf-malo'))).toBe(false);
+
+      // Iframe sandboxed con Origin: null
+      const nulo = await peticionRaw(puerto, {
+        metodo: 'GET',
+        ruta: '/bandeja',
+        headers: { origin: 'null' },
+      });
+      expect(nulo.status).toBe(403);
+
+      // Página dev en localhost:5173 intentando leer el servidor global
+      const devCross = await peticionRaw(puerto, {
+        metodo: 'GET',
+        ruta: '/bandeja',
+        headers: {
+          origin: 'http://localhost:5173',
+          referer: 'http://localhost:5173/',
+          'sec-fetch-site': 'cross-site',
+        },
+      });
+      expect(devCross.status).toBe(403);
+
+      // DNS Rebinding con Host falso
+      const rebind = await peticionRaw(puerto, {
+        metodo: 'GET',
+        ruta: '/salud',
+        headers: { host: 'atacante.example:4747' },
+      });
+      expect(rebind.status).toBe(403);
+
+      // Extensión legítima con Origin chrome-extension://
+      const ext = await peticionRaw(puerto, {
+        metodo: 'GET',
+        ruta: '/salud',
+        headers: {
+          origin: 'chrome-extension://abcdefghijklmnop',
+          'x-mesa-qa-cliente': 'extension',
+          'sec-fetch-site': 'none',
+          'sec-fetch-mode': 'cors',
+        },
+      });
+      expect(ext.status).toBe(200);
+      expect(ext.headers['access-control-allow-origin']).toBe('chrome-extension://abcdefghijklmnop');
+      expect(ext.headers.vary).toBe('Origin');
+
+      // Extensión legítima en GET sin Origin pero con Sec-Fetch-Site: none + marcador
+      const extSinOrigin = await peticionRaw(puerto, {
+        metodo: 'GET',
+        ruta: '/salud',
+        headers: {
+          'x-mesa-qa-cliente': 'extension',
+          'sec-fetch-site': 'none',
+          'sec-fetch-mode': 'cors',
+        },
+      });
+      expect(extSinOrigin.status).toBe(200);
+
+      // Cliente local CLI/Node sin Origin ni Sec-Fetch-*
+      const cli = await peticionRaw(puerto, { metodo: 'GET', ruta: '/salud' });
+      expect(cli.status).toBe(200);
+      expect(cli.headers['access-control-allow-origin']).toBeUndefined();
+
+      // Content-Type inválido en POST sin navegador
+      const tipoMal = await peticionRaw(puerto, {
+        metodo: 'POST',
+        ruta: '/reportar',
+        headers: { 'content-type': 'text/plain' },
+        cuerpo: '{}',
+      });
+      expect(tipoMal.status).toBe(415);
+
+      // Path traversal en reporteId de /descargar-media
+      const traversal = await peticionRaw(puerto, {
+        metodo: 'POST',
+        ruta: '/descargar-media',
+        headers: { 'content-type': 'application/json' },
+        cuerpo: JSON.stringify({ proyectoId: 'mi-app', reporteId: '../secreto' }),
+      });
+      expect(traversal.status).toBe(400);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('bloquea scripts same-origin en el middleware dev y respeta extensionesPermitidas', async () => {
+    const dir = crearTempDir();
+    const mw = crearMiddlewareMesaQa({
+      rutaRepo: dir,
+      framework: 'vite',
+      proyecto: { id: 'mi-app', nombre: 'Mi App', destino: { tipo: 'local', carpeta: dir } },
+    });
+    const srv = createServer((req, res) => {
+      mw(req, res, () => {
+        res.writeHead(404);
+        res.end('no');
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+
+    try {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+      // XSS/script same-origin intentando leer /.well-known/mesa-qa.json y /__mesa-qa/bandeja
+      const wellKnownWeb = await peticionRaw(port, {
+        metodo: 'GET',
+        ruta: '/.well-known/mesa-qa.json',
+        headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' },
+      });
+      expect(wellKnownWeb.status).toBe(403);
+
+      const bandejaWeb = await peticionRaw(port, {
+        metodo: 'GET',
+        ruta: '/__mesa-qa/bandeja',
+        headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' },
+      });
+      expect(bandejaWeb.status).toBe(403);
+
+      // Extensión legítima sí puede leer el manifiesto dev
+      const wellKnownExt = await peticionRaw(port, {
+        metodo: 'GET',
+        ruta: '/.well-known/mesa-qa.json',
+        headers: {
+          origin: 'chrome-extension://abcdefghijklmnop',
+          'x-mesa-qa-cliente': 'extension',
+        },
+      });
+      expect(wellKnownExt.status).toBe(200);
+      expect(wellKnownExt.headers['access-control-allow-origin']).toBe('chrome-extension://abcdefghijklmnop');
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+
+    // Lista blanca extensionesPermitidas en servidor global
+    const configRestringida = esquemaConfigMesaQa.parse({
+      carpetaPorDefecto: dir,
+      extensionesPermitidas: ['id-permitido'],
+      proyectos: [],
+    });
+    const srvExt = await iniciarServidorMesaQa({
+      puerto: 0,
+      obtenerConfig: () => configRestringida,
+    });
+    try {
+      const ajena = await peticionRaw(srvExt.puerto, {
+        metodo: 'GET',
+        ruta: '/salud',
+        headers: { origin: 'chrome-extension://id-ajeno', 'x-mesa-qa-cliente': 'extension' },
+      });
+      expect(ajena.status).toBe(403);
+
+      const propia = await peticionRaw(srvExt.puerto, {
+        metodo: 'GET',
+        ruta: '/salud',
+        headers: { origin: 'chrome-extension://id-permitido', 'x-mesa-qa-cliente': 'extension' },
+      });
+      expect(propia.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => srvExt.server.close(() => resolve()));
+    }
   });
 });

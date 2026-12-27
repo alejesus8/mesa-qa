@@ -33,9 +33,12 @@ import { proveedorTranscripcionDisponible } from './transcribir.js';
 
 const execFileAsync = promisify(execFile);
 const LIMITE_CUERPO_BYTES = 90 * 1024 * 1024;
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 export const RUTA_MANIFIESTO_DEV = '/.well-known/mesa-qa.json';
 export const PREFIJO_MIDDLEWARE_DEV = '/__mesa-qa';
+const PATRON_ORIGEN_EXTENSION = /^(chrome-extension|moz-extension):\/\/([a-z0-9-]+)$/i;
+const PATRON_REPORTE_ID = /^[a-zA-Z0-9._-]+$/;
+const PATRON_REFERER_WEB = /^(https?|file):\/\//i;
 
 const esquemaConcatenar = z.object({
   segmentos: z
@@ -53,14 +56,166 @@ const esquemaConcatenar = z.object({
   finSeg: z.number().min(0).optional(),
 });
 
-function responderJson(res: ServerResponse, status: number, cuerpo: unknown): void {
+function extraerHostnameHost(hostHeader: string | undefined): string | undefined {
+  if (!hostHeader) return undefined;
+  const limpio = hostHeader.trim();
+  if (!limpio) return undefined;
+  try {
+    return new URL(`http://${limpio}`).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function esLoopback(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+}
+
+function cabeceraComoTexto(valor: string | string[] | undefined): string | undefined {
+  if (typeof valor === 'string') return valor.trim();
+  if (Array.isArray(valor)) return valor[0]?.trim();
+  return undefined;
+}
+
+export type ResultadoValidacionAcceso =
+  | { permitido: true; origenCors?: string }
+  | { permitido: false; status: number; motivo: string };
+
+/**
+ * Bloquea cualquier petición originada desde una página web abierta en el
+ * navegador (CORS estricto, `Host`/DNS rebinding, `Origin`, `Referer`,
+ * `Sec-Fetch-*`, marcador `x-mesa-qa-cliente: extension` y token opcional).
+ * Solo permite:
+ * - El Service Worker de la extensión (`chrome-extension://` / `moz-extension://`).
+ * - Procesos locales fuera del navegador (CLI, Node, MCP, curl) sin cabeceras web.
+ */
+export function validarAccesoHttp(
+  req: IncomingMessage,
+  opciones: { modo: 'global' | 'middleware'; config: ConfigMesaQa },
+): ResultadoValidacionAcceso {
+  const { modo, config } = opciones;
+  const metodo = (req.method ?? 'GET').toUpperCase();
+
+  // 1) Validación de Host (mitiga DNS Rebinding).
+  const hostname = extraerHostnameHost(cabeceraComoTexto(req.headers.host));
+  if (!hostname) {
+    return { permitido: false, status: 403, motivo: 'Cabecera Host ausente o inválida.' };
+  }
+  if (modo === 'global') {
+    if (!esLoopback(hostname)) {
+      return { permitido: false, status: 403, motivo: `Host no permitido en servidor local: ${hostname}.` };
+    }
+  } else {
+    const hostsProyecto = new Set<string>();
+    for (const p of config.proyectos) {
+      for (const o of p.origenes) {
+        try {
+          hostsProyecto.add(new URL(o).hostname.toLowerCase());
+        } catch {
+          // Ignorar origen malformado.
+        }
+      }
+    }
+    const permitidoMiddleware =
+      esLoopback(hostname) ||
+      hostname.endsWith('.test') ||
+      hostname.endsWith('.local') ||
+      hostsProyecto.has(hostname);
+    if (!permitidoMiddleware) {
+      return { permitido: false, status: 403, motivo: `Host no permitido en middleware dev: ${hostname}.` };
+    }
+  }
+
+  // 2) Validación de Origin (solo se aceptan extensiones del navegador).
+  const origin = cabeceraComoTexto(req.headers.origin);
+  let origenCors: string | undefined;
+  if (origin !== undefined && origin !== '') {
+    const match = PATRON_ORIGEN_EXTENSION.exec(origin);
+    if (!match?.[2]) {
+      return {
+        permitido: false,
+        status: 403,
+        motivo: 'Origen web no permitido. Solo se aceptan peticiones de la extensión MesaDeQa o clientes locales.',
+      };
+    }
+    const extId = match[2];
+    if (
+      config.extensionesPermitidas.length > 0 &&
+      !config.extensionesPermitidas.some((id) => id.toLowerCase() === extId.toLowerCase())
+    ) {
+      return {
+        permitido: false,
+        status: 403,
+        motivo: 'El ID de la extensión no está autorizado en extensionesPermitidas.',
+      };
+    }
+    origenCors = origin;
+  }
+
+  // 3) Validación de Referer (bloquea GET/<img>/<script>/navegación desde páginas web).
+  const referer = cabeceraComoTexto(req.headers.referer);
+  if (!origenCors && referer && PATRON_REFERER_WEB.test(referer)) {
+    return { permitido: false, status: 403, motivo: 'Referer web no permitido.' };
+  }
+
+  // 4) Validación de Fetch Metadata cuando no hay Origin válido de extensión.
+  const secFetchSite = cabeceraComoTexto(req.headers['sec-fetch-site'])?.toLowerCase();
+  const secFetchMode = cabeceraComoTexto(req.headers['sec-fetch-mode'])?.toLowerCase();
+  const secFetchDest = cabeceraComoTexto(req.headers['sec-fetch-dest'])?.toLowerCase();
+  const clienteHeader = cabeceraComoTexto(req.headers['x-mesa-qa-cliente'])?.toLowerCase();
+  // Nota: undici (fetch de Node 24) envía `sec-fetch-mode: cors` sin `sec-fetch-site` ni `sec-fetch-dest`.
+  // Los navegadores reales siempre envían `sec-fetch-site`/`sec-fetch-dest` (y `no-cors`/`navigate`).
+  const haySecFetch = Boolean(
+    secFetchSite || secFetchDest || secFetchMode === 'no-cors' || secFetchMode === 'navigate',
+  );
+
+  if (!origenCors && haySecFetch) {
+    if (
+      secFetchSite === 'cross-site' ||
+      secFetchSite === 'same-site' ||
+      secFetchSite === 'same-origin'
+    ) {
+      return { permitido: false, status: 403, motivo: 'Solicitud de navegador bloqueada (Sec-Fetch-Site).' };
+    }
+    if (secFetchMode === 'no-cors' || secFetchMode === 'navigate') {
+      return { permitido: false, status: 403, motivo: 'Modo de solicitud de navegador no permitido (Sec-Fetch-Mode).' };
+    }
+    if (clienteHeader !== 'extension') {
+      return {
+        permitido: false,
+        status: 403,
+        motivo: 'Falta cabecera x-mesa-qa-cliente: extension.',
+      };
+    }
+  }
+
+  // 5) Token opcional (config.token o MESA_QA_TOKEN).
+  const tokenEsperado = process.env.MESA_QA_TOKEN?.trim() || config.token?.trim();
+  if (tokenEsperado && metodo !== 'OPTIONS') {
+    const tokenRecibido = cabeceraComoTexto(req.headers['x-mesa-qa-token']);
+    if (tokenRecibido !== tokenEsperado) {
+      return { permitido: false, status: 403, motivo: 'Token de MesaDeQa inválido o ausente.' };
+    }
+  }
+
+  return { permitido: true, ...(origenCors ? { origenCors } : {}) };
+}
+
+function responderJson(
+  res: ServerResponse,
+  status: number,
+  cuerpo: unknown,
+  origenCors?: string,
+): void {
   const texto = JSON.stringify(cuerpo);
-  res.writeHead(status, {
+  const headers: Record<string, string> = {
     'content-type': 'application/json; charset=utf-8',
-    'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'content-type',
-  });
+  };
+  if (origenCors) {
+    headers['access-control-allow-origin'] = origenCors;
+    headers.vary = 'Origin';
+  }
+  res.writeHead(status, headers);
   res.end(texto);
 }
 
@@ -156,11 +311,13 @@ export async function autodetectarProyectoDesdeRepo(
 export interface OpcionesServidor {
   puerto?: number;
   host?: string;
+  modo?: 'global' | 'middleware';
   obtenerConfig?: () => ConfigMesaQa;
   publicarGithub?: typeof publicarEnGithub;
 }
 
 export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
+  const modo = opciones.modo ?? 'global';
   const obtenerConfig = opciones.obtenerConfig ?? (() => cargarConfig());
   const subirAGithub = opciones.publicarGithub ?? publicarEnGithub;
 
@@ -169,22 +326,47 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
     res: ServerResponse,
     rutaForzada?: string,
   ): Promise<void> {
-    const metodo = req.method ?? 'GET';
+    const metodo = (req.method ?? 'GET').toUpperCase();
     const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
     const ruta = rutaForzada ?? urlObj.pathname;
+    const config = obtenerConfig();
+
+    const acceso = validarAccesoHttp(req, { modo, config });
+    if (!acceso.permitido) {
+      responderJson(res, acceso.status, { ok: false, error: acceso.motivo });
+      return;
+    }
+    const origenCors = acceso.origenCors;
 
     if (metodo === 'OPTIONS') {
+      if (!origenCors) {
+        responderJson(res, 403, { ok: false, error: 'Preflight CORS no permitido.' });
+        return;
+      }
       res.writeHead(204, {
-        'access-control-allow-origin': '*',
+        'access-control-allow-origin': origenCors,
+        vary: 'Origin',
         'access-control-allow-methods': 'GET, POST, OPTIONS',
-        'access-control-allow-headers': 'content-type',
+        'access-control-allow-headers': 'content-type, x-mesa-qa-cliente, x-mesa-qa-token',
       });
       res.end();
       return;
     }
 
+    if (metodo === 'POST') {
+      const contentType = cabeceraComoTexto(req.headers['content-type'])?.toLowerCase() ?? '';
+      if (!contentType.startsWith('application/json')) {
+        responderJson(
+          res,
+          415,
+          { ok: false, error: 'Se requiere Content-Type: application/json.' },
+          origenCors,
+        );
+        return;
+      }
+    }
+
     if (metodo === 'GET' && ruta === '/salud') {
-      const config = obtenerConfig();
       const [ffmpeg, gh] = await Promise.all([ffmpegDisponible(), ghDisponible()]);
       const cuerpo: EstadoServidor & { transcripcion: string } = {
         ok: true,
@@ -198,16 +380,15 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
           origenes: p.origenes,
         })),
       };
-      responderJson(res, 200, cuerpo);
+      responderJson(res, 200, cuerpo, origenCors);
       return;
     }
 
     if (metodo === 'GET' && ruta === '/proyecto') {
       const targetUrl = urlObj.searchParams.get('url') ?? '';
-      const config = obtenerConfig();
       const proyecto = resolverProyectoPorUrl(config, targetUrl);
       const info = convertirAInfoProyecto(proyecto, targetUrl, config);
-      responderJson(res, 200, info);
+      responderJson(res, 200, info, origenCors);
       return;
     }
 
@@ -215,7 +396,12 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
       const body = await leerCuerpoJson(req);
       const parsed = esquemaConcatenar.safeParse(body);
       if (!parsed.success) {
-        responderJson(res, 400, { ok: false, error: 'Segmentos inválidos.', detalle: parsed.error.flatten() });
+        responderJson(
+          res,
+          400,
+          { ok: false, error: 'Segmentos inválidos.', detalle: parsed.error.flatten() },
+          origenCors,
+        );
         return;
       }
       const ordenados: SegmentoReplay[] = [...parsed.data.segmentos].sort(
@@ -237,11 +423,16 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
           finSeg: parsed.data.finSeg,
         });
         const buf = readFileSync(salida);
-        responderJson(res, 200, {
-          ok: true,
-          videoBase64: `data:video/webm;base64,${buf.toString('base64')}`,
-          bytes: buf.byteLength,
-        });
+        responderJson(
+          res,
+          200,
+          {
+            ok: true,
+            videoBase64: `data:video/webm;base64,${buf.toString('base64')}`,
+            bytes: buf.byteLength,
+          },
+          origenCors,
+        );
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }
@@ -252,16 +443,22 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
       const body = await leerCuerpoJson(req);
       const parsed = esquemaSolicitudReportar.safeParse(body);
       if (!parsed.success) {
-        responderJson(res, 400, {
-          ok: false,
-          error: 'El reporte no cumple el esquema esperado.',
-          detalle: parsed.error.flatten(),
-        });
+        responderJson(
+          res,
+          400,
+          {
+            ok: false,
+            error: 'El reporte no cumple el esquema esperado.',
+            detalle: parsed.error.flatten(),
+          },
+          origenCors,
+        );
         return;
       }
 
-      const config = obtenerConfig();
-      const proyecto = resolverProyectoPorUrl(config, parsed.data.reporte.url) ?? (config.proyectos.length === 1 ? config.proyectos[0] : undefined);
+      const proyecto =
+        resolverProyectoPorUrl(config, parsed.data.reporte.url) ??
+        (config.proyectos.length === 1 ? config.proyectos[0] : undefined);
       const cabecerasPermitidas = proyecto?.cabecerasContexto ?? [];
 
       const reporteSeguro = {
@@ -319,19 +516,21 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
           respuesta.issueUrl = ghRes.issueUrl;
           respuesta.issueNumero = ghRes.issueNumero;
           respuesta.assetsSubidos = ghRes.assetsSubidos;
+          if (ghRes.advertencia) {
+            respuesta.advertencia = ghRes.advertencia;
+          }
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           respuesta.advertencia = `Guardado en local, pero falló la subida a GitHub: ${msg}`;
         }
       }
 
-      responderJson(res, 200, respuesta);
+      responderJson(res, 200, respuesta, origenCors);
       return;
     }
 
     if (metodo === 'GET' && ruta === '/bandeja') {
       const proyectoId = urlObj.searchParams.get('proyecto') ?? undefined;
-      const config = obtenerConfig();
       const proyecto = proyectoId ? config.proyectos.find((p) => p.id === proyectoId) : config.proyectos[0];
       const carpetaBase = carpetaRespaldoDelProyecto(config, proyecto);
       const locales = listarReportesLocales(carpetaBase, proyectoId);
@@ -339,13 +538,12 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         proyecto?.destino.tipo === 'github'
           ? await listarIssuesBandejaGithub(proyecto).catch(() => [])
           : [];
-      responderJson(res, 200, { ok: true, locales, remotos });
+      responderJson(res, 200, { ok: true, locales, remotos }, origenCors);
       return;
     }
 
     if (metodo === 'GET' && ruta.startsWith('/reportes/')) {
       const id = decodeURIComponent(ruta.slice('/reportes/'.length));
-      const config = obtenerConfig();
       const proyectoId = urlObj.searchParams.get('proyecto') ?? undefined;
       const bases = proyectoId
         ? [carpetaRespaldoDelProyecto(config, config.proyectos.find((p) => p.id === proyectoId))]
@@ -356,24 +554,32 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         if (entrada) {
           const reporte = JSON.parse(readFileSync(join(entrada.carpetaLocal, 'reporte.json'), 'utf8'));
           const markdown = readFileSync(join(entrada.carpetaLocal, 'reporte.md'), 'utf8');
-          responderJson(res, 200, { ok: true, reporte, markdown, carpetaLocal: entrada.carpetaLocal });
+          responderJson(
+            res,
+            200,
+            { ok: true, reporte, markdown, carpetaLocal: entrada.carpetaLocal },
+            origenCors,
+          );
           return;
         }
       }
-      responderJson(res, 404, { ok: false, error: `No se encontró el reporte ${id}.` });
+      responderJson(res, 404, { ok: false, error: `No se encontró el reporte ${id}.` }, origenCors);
       return;
     }
 
     if (metodo === 'POST' && ruta === '/descargar-media') {
       const body = (await leerCuerpoJson(req)) as { proyectoId?: string; reporteId?: string };
       if (!body.proyectoId || !body.reporteId) {
-        responderJson(res, 400, { ok: false, error: 'Falta proyectoId o reporteId.' });
+        responderJson(res, 400, { ok: false, error: 'Falta proyectoId o reporteId.' }, origenCors);
         return;
       }
-      const config = obtenerConfig();
+      if (!PATRON_REPORTE_ID.test(body.reporteId) || body.reporteId.includes('..')) {
+        responderJson(res, 400, { ok: false, error: 'reporteId inválido.' }, origenCors);
+        return;
+      }
       const proyecto = config.proyectos.find((p) => p.id === body.proyectoId);
       if (!proyecto || proyecto.destino.tipo !== 'github') {
-        responderJson(res, 404, { ok: false, error: 'Proyecto GitHub no encontrado.' });
+        responderJson(res, 404, { ok: false, error: 'Proyecto GitHub no encontrado.' }, origenCors);
         return;
       }
       const destino = join(carpetaRespaldoDelProyecto(config, proyecto), 'descargas', body.reporteId);
@@ -393,11 +599,11 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         ],
         { timeout: 60_000 },
       );
-      responderJson(res, 200, { ok: true, carpeta: destino });
+      responderJson(res, 200, { ok: true, carpeta: destino }, origenCors);
       return;
     }
 
-    responderJson(res, 404, { ok: false, error: `Ruta no encontrada: ${metodo} ${ruta}` });
+    responderJson(res, 404, { ok: false, error: `Ruta no encontrada: ${metodo} ${ruta}` }, origenCors);
   };
 }
 
@@ -424,15 +630,18 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       puerto: 4747,
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto.id,
+      extensionesPermitidas: [],
       proyectos: [cacheProyecto],
     };
   }
 
   const manejador = crearManejadorMesaQa({
+    modo: 'middleware',
     obtenerConfig: () => ({
       puerto: 4747,
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto?.id,
+      extensionesPermitidas: [],
       proyectos: cacheProyecto ? [cacheProyecto] : [],
     }),
     publicarGithub: opciones.publicarGithub,
@@ -450,6 +659,25 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       void (async () => {
         try {
           const config = await resolver();
+          const acceso = validarAccesoHttp(req, { modo: 'middleware', config });
+          if (!acceso.permitido) {
+            responderJson(res, acceso.status, { ok: false, error: acceso.motivo });
+            return;
+          }
+          if ((req.method ?? 'GET').toUpperCase() === 'OPTIONS') {
+            if (!acceso.origenCors) {
+              responderJson(res, 403, { ok: false, error: 'Preflight CORS no permitido.' });
+              return;
+            }
+            res.writeHead(204, {
+              'access-control-allow-origin': acceso.origenCors,
+              vary: 'Origin',
+              'access-control-allow-methods': 'GET, OPTIONS',
+              'access-control-allow-headers': 'content-type, x-mesa-qa-cliente, x-mesa-qa-token',
+            });
+            res.end();
+            return;
+          }
           const proyecto = config.proyectos[0];
           const gh = await ghDisponible();
           const manifiesto: ManifiestoProyectoDev = {
@@ -461,7 +689,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
             ghAutenticado: gh,
             transcripcionDisponible: proveedorTranscripcionDisponible(),
           };
-          responderJson(res, 200, manifiesto);
+          responderJson(res, 200, manifiesto, acceso.origenCors);
         } catch (error) {
           responderJson(res, 500, {
             ok: false,

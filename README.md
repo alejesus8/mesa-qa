@@ -61,7 +61,7 @@ pnpm --dir ~/.mesa-qa-app build
 
 ### 2. Cargar la extensión en Chrome o Edge
 
-**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.1.0.zip` desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
+**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.1.1.zip` (o la versión más reciente) desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
 
 **Opción desde código:** usa la carpeta `~/.mesa-qa-app/packages/extension/dist`.
 
@@ -135,6 +135,11 @@ Sin ninguna API key, MesaDeQa ya captura subtítulos en vivo con **`Web Speech A
 ## Seguridad y privacidad
 
 - La extensión **nunca guarda tu token de GitHub**: delega las subidas a `gh` autenticado en tu máquina.
+- **Blindaje del servidor HTTP local y middleware dev:**
+  - Bloquea peticiones provenientes de páginas web abiertas en el navegador (`Origin` web, `Origin: null`, `Referer` web, `Sec-Fetch-Site: cross-site`/`same-site`/`same-origin`, `Sec-Fetch-Mode: no-cors`/`navigate`).
+  - Solo responde CORS a orígenes de extensión (`chrome-extension://` o `moz-extension://`) y exige el marcador `x-mesa-qa-cliente: extension` cuando la llamada viene de un navegador; nunca emite `Access-Control-Allow-Origin: *`.
+  - Valida la cabecera `Host` para mitigar DNS Rebinding y exige `Content-Type: application/json` en todos los `POST`.
+  - Opcionalmente puedes fijar `extensionesPermitidas` (IDs de tu extensión) y `token` en `~/.mesa-qa/config.json` (o `MESA_QA_TOKEN`).
 - `packages/shared/src/redaccion.ts` **redacta automáticamente** `authorization`, `cookie`, `set-cookie`, `x-api-key`, JWTs, tokens `Bearer` y asignaciones de claves/contraseñas antes de guardar o publicar cualquier reporte.
 - Solo se conservan cabeceras explícitamente declaradas en `cabecerasContexto` (por ejemplo `x-tenant-id`).
 

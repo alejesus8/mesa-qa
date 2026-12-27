@@ -43,14 +43,52 @@ async function asegurarReleaseDeMedia(repo: string, tag: string): Promise<void> 
   }
 }
 
+export interface OpcionEstadoProjectV2 {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+}
+
+export interface EstadoProjectV2 {
+  projectId: string;
+  fieldId: string;
+  options: OpcionEstadoProjectV2[];
+}
+
+export const QUERY_ESTADO_PROJECT_V2 = `query($owner:String!, $number:Int!) {
+  repositoryOwner(login: $owner) {
+    ... on ProjectV2Owner {
+      projectV2(number: $number) {
+        id
+        field(name: "Status") {
+          ... on ProjectV2SingleSelectField {
+            id
+            options { id name color description }
+          }
+        }
+      }
+    }
+  }
+}`;
+
 interface RespuestaProjectGraphql {
   data?: {
+    repositoryOwner?: {
+      projectV2?: {
+        id: string;
+        field?: {
+          id: string;
+          options: Array<{ id: string; name: string; color?: string; description?: string }>;
+        };
+      };
+    };
     user?: {
       projectV2?: {
         id: string;
         field?: {
           id: string;
-          options: Array<{ id: string; name: string }>;
+          options: Array<{ id: string; name: string; color?: string; description?: string }>;
         };
       };
     };
@@ -59,11 +97,53 @@ interface RespuestaProjectGraphql {
         id: string;
         field?: {
           id: string;
-          options: Array<{ id: string; name: string }>;
+          options: Array<{ id: string; name: string; color?: string; description?: string }>;
         };
       };
     };
   };
+}
+
+/**
+ * Extrae el id del proyecto, el id del campo `Status` y sus opciones desde la
+ * respuesta GraphQL de `repositoryOwner` (con fallback a `user`/`organization`).
+ */
+export function parsearEstadoProjectV2(jsonCrudo: string): EstadoProjectV2 | undefined {
+  const data = JSON.parse(jsonCrudo) as RespuestaProjectGraphql;
+  const project =
+    data.data?.repositoryOwner?.projectV2 ??
+    data.data?.user?.projectV2 ??
+    data.data?.organization?.projectV2;
+  const field = project?.field;
+  if (!project?.id || !field?.id || !Array.isArray(field.options)) {
+    return undefined;
+  }
+  return {
+    projectId: project.id,
+    fieldId: field.id,
+    options: field.options.map((o) => ({
+      id: o.id,
+      name: o.name,
+      color: o.color ?? 'GRAY',
+      description: o.description ?? '',
+    })),
+  };
+}
+
+/**
+ * Consulta un Project v2 tanto en cuentas personales como en organizaciones
+ * usando `repositoryOwner` para evitar errores `NOT_FOUND` parciales.
+ */
+export async function consultarEstadoProjectV2(
+  owner: string,
+  number: number,
+): Promise<EstadoProjectV2 | undefined> {
+  const { stdout } = await execFileAsync(
+    'gh',
+    ['api', 'graphql', '-f', `query=${QUERY_ESTADO_PROJECT_V2}`, '-F', `owner=${owner}`, '-F', `number=${number}`],
+    { timeout: 20_000 },
+  );
+  return parsearEstadoProjectV2(stdout);
 }
 
 async function moverAlTablero(
@@ -71,43 +151,35 @@ async function moverAlTablero(
   number: number,
   columna: string,
   issueUrl: string,
-): Promise<void> {
+): Promise<{ movido: boolean; advertencia?: string }> {
   const { stdout: addOut } = await execFileAsync(
     'gh',
     ['project', 'item-add', String(number), '--owner', owner, '--url', issueUrl, '--format', 'json'],
     { timeout: 20_000 },
   );
   const item = JSON.parse(addOut) as { id?: string };
-  if (!item.id) return;
+  if (!item.id) {
+    return {
+      movido: false,
+      advertencia: `Se agregó el Issue al Project #${number} de ${owner}, pero GitHub no devolvió el id del ítem.`,
+    };
+  }
 
-  const query = `query($owner:String!, $number:Int!) {
-    user(login: $owner) {
-      projectV2(number: $number) {
-        id
-        field(name: "Status") {
-          ... on ProjectV2SingleSelectField { id options { id name } }
-        }
-      }
-    }
-    organization(login: $owner) {
-      projectV2(number: $number) {
-        id
-        field(name: "Status") {
-          ... on ProjectV2SingleSelectField { id options { id name } }
-        }
-      }
-    }
-  }`;
-  const { stdout: gqlOut } = await execFileAsync(
-    'gh',
-    ['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `number=${number}`],
-    { timeout: 20_000 },
-  );
-  const data = JSON.parse(gqlOut) as RespuestaProjectGraphql;
-  const project = data.data?.user?.projectV2 ?? data.data?.organization?.projectV2;
-  const field = project?.field;
-  const opcion = field?.options.find((o) => o.name.toLowerCase() === columna.toLowerCase());
-  if (!project?.id || !field?.id || !opcion?.id) return;
+  const estado = await consultarEstadoProjectV2(owner, number);
+  if (!estado) {
+    return {
+      movido: false,
+      advertencia: `No se encontró el campo Status en el Project #${number} de ${owner}; el Issue quedó creado fuera de la columna "${columna}".`,
+    };
+  }
+
+  const opcion = estado.options.find((o) => o.name.toLowerCase() === columna.toLowerCase());
+  if (!opcion?.id) {
+    return {
+      movido: false,
+      advertencia: `La columna "${columna}" no existe en Status del Project #${number} de ${owner}; el Issue quedó creado sin mover.`,
+    };
+  }
 
   await execFileAsync(
     'gh',
@@ -117,20 +189,22 @@ async function moverAlTablero(
       '--id',
       item.id,
       '--project-id',
-      project.id,
+      estado.projectId,
       '--field-id',
-      field.id,
+      estado.fieldId,
       '--single-select-option-id',
       opcion.id,
     ],
     { timeout: 20_000 },
   );
+  return { movido: true };
 }
 
 export interface ResultadoPublicacionGithub {
   issueUrl: string;
   issueNumero?: number;
   assetsSubidos: string[];
+  advertencia?: string;
 }
 
 export async function publicarEnGithub(
@@ -193,11 +267,25 @@ export async function publicarEnGithub(
     const matchNum = /\/issues\/(\d+)$/.exec(issueUrl);
     const issueNumero = matchNum?.[1] ? Number.parseInt(matchNum[1], 10) : undefined;
 
+    let advertencia: string | undefined;
     if (project && issueUrl) {
-      await moverAlTablero(project.owner, project.number, project.columna, issueUrl);
+      try {
+        const mov = await moverAlTablero(project.owner, project.number, project.columna, issueUrl);
+        if (!mov.movido && mov.advertencia) {
+          advertencia = mov.advertencia;
+        }
+      } catch (err) {
+        const detalle = err instanceof Error ? err.message : String(err);
+        advertencia = `El Issue se creó, pero no se pudo mover a la columna "${project.columna}" del Project #${project.number} de ${project.owner}: ${detalle}`;
+      }
     }
 
-    return { issueUrl, issueNumero, assetsSubidos };
+    return {
+      issueUrl,
+      issueNumero,
+      assetsSubidos,
+      ...(advertencia ? { advertencia } : {}),
+    };
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -242,29 +330,6 @@ export interface ResultadoPrepararRepoGithub {
   detalleColumna?: string;
 }
 
-interface RespuestaProjectOpcionesCompletas {
-  data?: {
-    user?: {
-      projectV2?: {
-        id: string;
-        field?: {
-          id: string;
-          options: Array<{ id: string; name: string; color: string; description: string }>;
-        };
-      };
-    };
-    organization?: {
-      projectV2?: {
-        id: string;
-        field?: {
-          id: string;
-          options: Array<{ id: string; name: string; color: string; description: string }>;
-        };
-      };
-    };
-  };
-}
-
 /**
  * Prepara un repositorio de GitHub para recibir reportes de MesaDeQa:
  * 1) Asegura la etiqueta (`qa:entrada` por defecto).
@@ -302,40 +367,8 @@ export async function prepararRepoGithub(
   }
 
   const { owner, number, columna } = opciones.project;
-  const query = `query($owner:String!, $number:Int!) {
-    user(login: $owner) {
-      projectV2(number: $number) {
-        id
-        field(name: "Status") {
-          ... on ProjectV2SingleSelectField {
-            id
-            options { id name color description }
-          }
-        }
-      }
-    }
-    organization(login: $owner) {
-      projectV2(number: $number) {
-        id
-        field(name: "Status") {
-          ... on ProjectV2SingleSelectField {
-            id
-            options { id name color description }
-          }
-        }
-      }
-    }
-  }`;
-
-  const { stdout } = await execFileAsync(
-    'gh',
-    ['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `number=${number}`],
-    { timeout: 20_000 },
-  );
-  const parsed = JSON.parse(stdout) as RespuestaProjectOpcionesCompletas;
-  const project = parsed.data?.user?.projectV2 ?? parsed.data?.organization?.projectV2;
-  const field = project?.field;
-  if (!project?.id || !field?.id || !Array.isArray(field.options)) {
+  const estado = await consultarEstadoProjectV2(owner, number);
+  if (!estado) {
     return {
       etiqueta,
       mediaRelease,
@@ -344,7 +377,7 @@ export async function prepararRepoGithub(
     };
   }
 
-  const yaExiste = field.options.some((o) => o.name.toLowerCase() === columna.toLowerCase());
+  const yaExiste = estado.options.some((o) => o.name.toLowerCase() === columna.toLowerCase());
   if (yaExiste) {
     return { etiqueta, mediaRelease, columnaEstado: 'existente' };
   }
@@ -352,7 +385,7 @@ export async function prepararRepoGithub(
   // Conservamos id, color y description de cada opción existente para no borrar valores en ítems ya asignados.
   const opcionesActualizadas = [
     { name: columna, color: 'ORANGE', description: 'Reportes crudos de QA pendientes de triaje' },
-    ...field.options.map((o) => ({
+    ...estado.options.map((o) => ({
       id: o.id,
       name: o.name,
       color: o.color,
@@ -378,7 +411,7 @@ export async function prepararRepoGithub(
         query: mutation,
         variables: {
           input: {
-            fieldId: field.id,
+            fieldId: estado.fieldId,
             singleSelectOptions: opcionesActualizadas,
           },
         },
@@ -394,6 +427,6 @@ export async function prepararRepoGithub(
     etiqueta,
     mediaRelease,
     columnaEstado: 'creada',
-    detalleColumna: `Columna "${columna}" añadida al inicio de Status preservando ${field.options.length} opción(es) existente(s).`,
+    detalleColumna: `Columna "${columna}" añadida al inicio de Status preservando ${estado.options.length} opción(es) existente(s).`,
   };
 }

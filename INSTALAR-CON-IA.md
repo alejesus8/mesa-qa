@@ -198,7 +198,7 @@ Ejecuta el bloque que corresponda a tu ecosistema:
 Entrega al usuario un resumen corto y claro con:
 1. **Qué quedó listo** (proyecto registrado, repo/columna o modo local, skill `triaje-qa` y MCP configurados, estado de `ffmpeg` y `gh`).
 2. **Cómo cargar la extensión de Chrome/Edge (único paso en navegador):**
-   - Descargar y descomprimir `mesa-qa-extension-v0.1.0.zip` desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
+   - Descargar y descomprimir `mesa-qa-extension-v0.1.1.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
    - Abrir `chrome://extensions` → activar **Modo de desarrollador** → **Cargar descomprimida** y elegir esa carpeta.
 3. **Cómo arrancar MesaDeQa cuando haga QA:**
    ```bash

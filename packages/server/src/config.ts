@@ -37,6 +37,8 @@ export const esquemaConfigMesaQa = z.object({
   puerto: z.number().int().positive().max(65535).default(4747),
   carpetaPorDefecto: z.string().default(join(homedir(), '.mesa-qa', 'reportes')),
   porDefecto: z.string().optional(),
+  extensionesPermitidas: z.array(z.string().min(1)).default([]),
+  token: z.string().min(1).optional(),
   proyectos: z.array(esquemaProyecto).default([]),
 });
 export type ConfigMesaQa = z.infer<typeof esquemaConfigMesaQa>;

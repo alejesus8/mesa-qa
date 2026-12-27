@@ -73,6 +73,21 @@ async function obtenerStreamId(tabId: number): Promise<string> {
   });
 }
 
+async function headersExtension(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'x-mesa-qa-cliente': 'extension',
+    ...extra,
+  };
+  try {
+    const stored = (await chrome.storage.local.get('mesaQaToken')) as { mesaQaToken?: string };
+    const token = stored.mesaQaToken?.trim();
+    if (token) headers['x-mesa-qa-token'] = token;
+  } catch {
+    // Sin token configurado en storage.local.
+  }
+  return headers;
+}
+
 /**
  * 1) Intenta autodescubrir el paquete dev en `<origin>/.well-known/mesa-qa.json`.
  * 2) Si no existe, cae automáticamente al servidor global `http://127.0.0.1:4747`.
@@ -86,9 +101,12 @@ async function resolverBackend(urlCruda: string): Promise<BackendResuelto> {
     origen = undefined;
   }
 
+  const headers = await headersExtension();
+
   if (origen) {
     try {
       const resp = await fetch(`${origen}/.well-known/mesa-qa.json`, {
+        headers,
         signal: AbortSignal.timeout(700),
       });
       if (resp.ok) {
@@ -112,9 +130,11 @@ async function resolverBackend(urlCruda: string): Promise<BackendResuelto> {
   try {
     const [respProy, respSalud] = await Promise.all([
       fetch(`${URL_SERVIDOR_POR_DEFECTO}/proyecto?url=${encodeURIComponent(urlCruda)}`, {
+        headers,
         signal: AbortSignal.timeout(2000),
       }),
       fetch(`${URL_SERVIDOR_POR_DEFECTO}/salud`, {
+        headers,
         signal: AbortSignal.timeout(2000),
       }),
     ]);
@@ -200,9 +220,10 @@ async function rescatarReplay(tabId: number, tabUrl: string): Promise<{
     if (!backend.servidorOk) {
       return { ok: false, error: 'Ni el paquete dev ni el servidor global :4747 responden.' };
     }
+    const headers = await headersExtension({ 'content-type': 'application/json' });
     const resp = await fetch(`${backend.endpointBase}/concatenar-replay`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify({ segmentos: resOff.segmentos }),
     });
     const json = (await resp.json()) as { ok: boolean; videoBase64?: string; error?: string };
@@ -359,9 +380,10 @@ chrome.runtime.onMessage.addListener((msg: MensajeExtension, sender, sendRespons
           });
           return;
         }
+        const headers = await headersExtension({ 'content-type': 'application/json' });
         const resp = await fetch(`${backend.endpointBase}/reportar`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers,
           body: JSON.stringify(msg.payload),
         });
         const data = (await resp.json()) as RespuestaReportar & { error?: string };
