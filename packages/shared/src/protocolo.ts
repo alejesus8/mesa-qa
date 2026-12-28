@@ -50,6 +50,9 @@ export function debeUsarReconocimientoNavegador(
   return politica === 'navegador' || politica === 'externa';
 }
 
+export const AVISO_BORRADO_VOZ_VISTA_PREVIA =
+  'Editar o borrar una frase aquí solo cambia la transcripción escrita: no la elimina del video ni del audio adjuntos. Si grabaste datos reales o sensibles, descarta esta grabación y vuelve a grabar.';
+
 export function mensajeAvisoPrivacidadVoz(
   politica: PoliticaTranscripcion = 'local',
 ): string {

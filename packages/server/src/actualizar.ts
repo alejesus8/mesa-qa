@@ -36,12 +36,30 @@ export interface ResultadoActualizar {
   arreglo?: string;
 }
 
-async function ejecutarPorDefecto(cmd: string, args: string[], cwd: string): Promise<string> {
-  const { stdout } = await execFileAsync(cmd, args, {
+export const TIMEOUT_COMANDO_ACTUALIZAR_MS = 600_000;
+
+export function opcionesEjecucionActualizar(
+  cwd: string,
+  envBase: NodeJS.ProcessEnv = process.env,
+): {
+  cwd: string;
+  timeout: number;
+  maxBuffer: number;
+  env: NodeJS.ProcessEnv;
+} {
+  return {
     cwd,
-    timeout: 180_000,
+    timeout: TIMEOUT_COMANDO_ACTUALIZAR_MS,
     maxBuffer: 16 * 1024 * 1024,
-  });
+    env: {
+      ...envBase,
+      ONNXRUNTIME_NODE_INSTALL_CUDA: envBase.ONNXRUNTIME_NODE_INSTALL_CUDA ?? 'skip',
+    },
+  };
+}
+
+async function ejecutarPorDefecto(cmd: string, args: string[], cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync(cmd, args, opcionesEjecucionActualizar(cwd));
   return stdout;
 }
 

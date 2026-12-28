@@ -200,6 +200,17 @@ async function transcribirConOpenai(rutaAudio: string, apiKey: string): Promise<
 }
 
 /**
+ * Indica si existe alguna llave de API externa configurada en el entorno.
+ */
+export function hayLlaveTranscripcionExterna(): boolean {
+  return Boolean(
+    process.env.GROQ_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim() ||
+      process.env.OPENAI_API_KEY?.trim(),
+  );
+}
+
+/**
  * Transcribe un audio respetando explícitamente `politica`:
  * - `'ninguna'`: omite toda transcripción.
  * - `'navegador'`: no transcribe en servidor (ya lo hizo el navegador en vivo).
@@ -210,7 +221,11 @@ async function transcribirConOpenai(rutaAudio: string, apiKey: string): Promise<
 export async function transcribirAudioGratuito(
   rutaAudio: string,
   politica: PoliticaTranscripcion = 'local',
-  opciones: { modeloWhisper?: ModeloWhisperLocal; autoDescargarWhisper?: boolean } = {},
+  opciones: {
+    modeloWhisper?: ModeloWhisperLocal;
+    autoDescargarWhisper?: boolean;
+    soloProveedoresExternos?: boolean;
+  } = {},
 ): Promise<ResultadoTranscripcion> {
   if (politica === 'ninguna') {
     return { proveedor: 'ninguna', segmentos: [] };
@@ -250,6 +265,10 @@ export async function transcribirAudioGratuito(
       } catch {
         // Continuar al siguiente proveedor.
       }
+    }
+
+    if (opciones.soloProveedoresExternos) {
+      return { proveedor: 'web-speech+ia', segmentos: [] };
     }
   }
 
@@ -315,6 +334,7 @@ export function alinearMarcasConSenales(
       tInicioMs,
       tFinMs,
       texto: seg.texto,
+      origen: 'servidor',
       elementosSenalados: [],
     };
   });

@@ -1,6 +1,6 @@
 {
   "name": "mesa-qa",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Herramienta agnóstica de QA visual, replay 30 s, maqueta en vivo, voz+láser y triaje a GitHub Projects",
   "license": "MIT",
@@ -37,7 +37,9 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "esbuild",
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
       "onnxruntime-node"
     ]
   },

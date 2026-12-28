@@ -1,4 +1,5 @@
 import {
+  AVISO_BORRADO_VOZ_VISTA_PREVIA,
   debeUsarReconocimientoNavegador,
   mensajeAvisoPrivacidadVoz,
   type ElementoSenalado,
@@ -352,6 +353,7 @@ export async function iniciarSenalarYHablar(opciones: {
             tInicioMs: fraseActual?.tInicioMs ?? Date.now() - 2000,
             tFinMs: Date.now(),
             texto,
+            origen: 'navegador',
             elementosSenalados: fraseActual?.elementos ?? [],
           });
           fraseActual = null;
@@ -521,8 +523,14 @@ function abrirRevisionVoz(args: {
 
   const cMarcas = crearElemento('div', 'campo');
   cMarcas.appendChild(crearElemento('label', undefined, 'Voz + puntos/áreas señalados'));
+  const avisoBorrado = crearElemento('div', 'codigo', AVISO_BORRADO_VOZ_VISTA_PREVIA);
+  avisoBorrado.style.cssText =
+    'padding:8px 10px;border-radius:6px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.12);color:#fde68a;font-size:12px;line-height:1.4;margin:4px 0 8px;';
+  cMarcas.appendChild(avisoBorrado);
   const listaMarcas = crearElemento('div');
   cMarcas.appendChild(listaMarcas);
+
+  let editadoPorUsuario = false;
 
   function renderListaMarcas(lista: MarcaDeVoz[], mensajeVacio?: string): void {
     listaMarcas.replaceChildren();
@@ -540,6 +548,8 @@ function abrirRevisionVoz(args: {
       ta.value = m.texto;
       ta.addEventListener('input', () => {
         m.texto = ta.value;
+        m.origen = 'usuario';
+        editadoPorUsuario = true;
       });
       item.appendChild(ta);
       const resumen = [...new Set(
@@ -584,6 +594,7 @@ function abrirRevisionVoz(args: {
         inicioGrabacionMs,
       })
       .then((res: { ok?: boolean; proveedor?: string; marcasDeVoz?: MarcaDeVoz[] } | undefined) => {
+        if (editadoPorUsuario) return;
         if (res?.ok && Array.isArray(res.marcasDeVoz) && res.marcasDeVoz.length > 0) {
           marcasActuales = res.marcasDeVoz;
           renderListaMarcas(marcasActuales);

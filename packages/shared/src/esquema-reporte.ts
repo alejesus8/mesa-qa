@@ -114,10 +114,14 @@ export const esquemaElementoSenalado = z.object({
 });
 export type ElementoSenalado = z.infer<typeof esquemaElementoSenalado>;
 
+export const esquemaOrigenMarcaDeVoz = z.enum(['navegador', 'servidor', 'usuario']);
+export type OrigenMarcaDeVoz = z.infer<typeof esquemaOrigenMarcaDeVoz>;
+
 export const esquemaMarcaDeVoz = z.object({
   tInicioMs: z.number(),
   tFinMs: z.number(),
   texto: z.string(),
+  origen: esquemaOrigenMarcaDeVoz.optional(),
   elementosSenalados: z.array(esquemaElementoSenalado).default([]),
 });
 export type MarcaDeVoz = z.infer<typeof esquemaMarcaDeVoz>;

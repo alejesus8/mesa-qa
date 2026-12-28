@@ -1,19 +1,25 @@
+import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { AVISO_BORRADO_VOZ_VISTA_PREVIA } from '@mesa-qa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ejecutarActualizar } from './actualizar.js';
+import {
+  ejecutarActualizar,
+  opcionesEjecucionActualizar,
+  TIMEOUT_COMANDO_ACTUALIZAR_MS,
+} from './actualizar.js';
 import { esquemaConfigMesaQa } from './config.js';
-import { marcasYaRevisadas } from './destinos/local.js';
+import { guardarReporteLocal, marcasYaRevisadas } from './destinos/local.js';
 import { ejecutarDiagnostico } from './diagnostico.js';
 import { copiarExtensionA, evaluarCopiaExtension, normalizarRutaWsl } from './extension-cli.js';
 import { ejecutarInstalar } from './instalar.js';
 import { refrescarSkillsExistentes } from './instalar-skill.js';
 import { ejecutarPruebaQa } from './probar.js';
 import { rutaFfmpeg } from './procesar-video.js';
-import { iniciarServidorMesaQa } from './servidor.js';
+import { crearMiddlewareMesaQa, iniciarServidorMesaQa } from './servidor.js';
 import { alinearMarcasConSenales } from './transcribir.js';
 import { audioAPcmFloat32, transcribirConWhisperEmbebido } from './whisper-local.js';
 
@@ -230,7 +236,7 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
       const resp = await fetch(`http://127.0.0.1:${puerto}/salud`);
       expect(resp.status).toBe(200);
       const data = (await resp.json()) as { version: string; commit?: string };
-      expect(data.version).toBe('0.5.0');
+      expect(data.version).toBe('0.5.1');
       expect(typeof data.commit).toBe('string');
       expect((data.commit ?? '').length).toBeGreaterThan(0);
     } finally {
@@ -561,9 +567,200 @@ describe('v0.5.0: Whisper local embebido, selector de popup y alineación en pau
   }, 20_000);
 
   it('respeta la frase que la persona borró en la vista previa', () => {
-    const marca = (texto: string) => ({ tInicioMs: 0, tFinMs: 1, texto, elementosSenalados: [] });
+    const marca = (texto: string, origen?: 'navegador' | 'servidor' | 'usuario') => ({
+      tInicioMs: 0,
+      tFinMs: 1,
+      texto,
+      ...(origen ? { origen } : {}),
+      elementosSenalados: [],
+    });
     expect(marcasYaRevisadas([marca('')])).toBe(true);
     expect(marcasYaRevisadas([marca('(Sin transcripción en vivo)')])).toBe(false);
     expect(marcasYaRevisadas([])).toBe(false);
+    expect(marcasYaRevisadas([marca('texto de chrome', 'navegador')], 'externa')).toBe(false);
+    expect(marcasYaRevisadas([marca('texto de chrome', 'navegador')], 'navegador')).toBe(true);
+    expect(marcasYaRevisadas([marca('texto de chrome', 'navegador')], 'local')).toBe(true);
+    expect(marcasYaRevisadas([marca('', 'usuario')], 'externa')).toBe(true);
+    expect(
+      marcasYaRevisadas([marca('editado', 'usuario'), marca('chrome', 'navegador')], 'externa'),
+    ).toBe(true);
+    expect(marcasYaRevisadas([marca('servidor', 'servidor')], 'externa')).toBe(true);
+  });
+
+  it('middleware de Vite rechaza cambiar un proyecto ajeno en config global y no pisa cacheProyecto', async () => {
+    const dir = crearTempDir();
+    const configPath = join(dir, 'config.json');
+    const appB = {
+      id: 'app-b',
+      nombre: 'App B',
+      rutaLocal: dir,
+      origenes: ['http://localhost:5002'],
+      transcripcion: 'local',
+      destino: { tipo: 'local', carpeta: dir },
+    };
+    writeFileSync(configPath, JSON.stringify({ carpetaPorDefecto: dir, proyectos: [appB] }), 'utf8');
+
+    const middleware = crearMiddlewareMesaQa({
+      rutaRepo: dir,
+      rutaConfig: configPath,
+      proyecto: {
+        id: 'app-a',
+        nombre: 'App A',
+        rutaLocal: dir,
+        origenes: ['http://localhost:5001'],
+        transcripcion: 'local',
+        destino: { tipo: 'local', carpeta: dir },
+      },
+      monitorGh: { estado: () => true, refrescar: () => undefined },
+    });
+
+    const server = createServer((req, res) => {
+      middleware(req, res, () => {
+        res.writeHead(404);
+        res.end('no');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    const puerto = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const cambio = await fetch(`http://127.0.0.1:${puerto}/__mesa-qa/proyecto/transcripcion`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ proyectoId: 'app-b', transcripcion: 'externa' }),
+      });
+      expect(cambio.status).toBe(404);
+      expect(readFileSync(configPath, 'utf8')).not.toContain('externa');
+
+      const man = (await (
+        await fetch(`http://127.0.0.1:${puerto}/.well-known/mesa-qa.json`)
+      ).json()) as { proyecto: { id: string } };
+      expect(man.proyecto.id).toBe('app-a');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('guardarReporteLocal en externa mejora marcas de navegador y respeta ediciones o borrados del usuario', async () => {
+    const dir = crearTempDir();
+    const video = join(dir, 'voz.webm');
+    await execFileAsync(rutaFfmpeg(), [
+      '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', video,
+    ]);
+    const videoBase64 = readFileSync(video).toString('base64');
+
+    const crearSolicitud = (marcasDeVoz: Array<{ tInicioMs: number; tFinMs: number; texto: string; origen?: 'navegador' | 'servidor' | 'usuario'; elementosSenalados: [] }>) => ({
+      reporte: {
+        id: 'rep-voz-externa-1',
+        creadoEn: '2026-12-28T00:00:00.000Z',
+        modo: 'voz' as const,
+        titulo: 'Prueba voz',
+        descripcion: '',
+        tipo: 'mejora' as const,
+        url: 'http://localhost:5173/',
+        viewport: { ancho: 1280, alto: 720, escala: 1 },
+        userAgent: 'test',
+        proyectoId: 'mi-app',
+        cabecerasContexto: {},
+        pines: [],
+        operacionesMaqueta: [],
+        marcasDeVoz,
+        senalesDeVoz: [],
+        inicioGrabacionMs: 1000,
+        telemetria: [],
+      },
+      adjuntosBase64: { videoWebm: videoBase64 },
+    });
+
+    // 1) Marcas intactas de Chrome -> llama al transcriptor con soloProveedoresExternos y reemplaza
+    let llamadas = 0;
+    let soloExternos: boolean | undefined;
+    const resMejorado = await guardarReporteLocal(
+      join(dir, 'out1'),
+      crearSolicitud([{ tInicioMs: 1000, tFinMs: 2000, texto: 'borrador chrome', origen: 'navegador', elementosSenalados: [] }]),
+      {
+        politicaTranscripcion: 'externa',
+        transcribirAudio: async (_ruta, _pol, opts) => {
+          llamadas++;
+          soloExternos = opts?.soloProveedoresExternos;
+          return {
+            proveedor: 'groq-whisper',
+            segmentos: [{ inicioSeg: 0, finSeg: 1, texto: 'texto mejorado por api' }],
+          };
+        },
+      },
+    );
+    expect(llamadas).toBe(1);
+    expect(soloExternos).toBe(true);
+    expect(resMejorado.reporteCompleto.marcasDeVoz[0]?.texto).toBe('texto mejorado por api');
+    expect(resMejorado.reporteCompleto.marcasDeVoz[0]?.origen).toBe('servidor');
+
+    // 2) Si la API externa no devuelve segmentos, conserva intactas las marcas de Chrome
+    const resFallback = await guardarReporteLocal(
+      join(dir, 'out2'),
+      crearSolicitud([{ tInicioMs: 1000, tFinMs: 2000, texto: 'borrador chrome', origen: 'navegador', elementosSenalados: [] }]),
+      {
+        politicaTranscripcion: 'externa',
+        transcribirAudio: async () => ({ proveedor: 'web-speech+ia', segmentos: [] }),
+      },
+    );
+    expect(resFallback.reporteCompleto.marcasDeVoz[0]?.texto).toBe('borrador chrome');
+
+    // 3) Si la persona editó o borró la frase, NO llama al transcriptor
+    let llamadasUsuario = 0;
+    const resUsuario = await guardarReporteLocal(
+      join(dir, 'out3'),
+      crearSolicitud([{ tInicioMs: 1000, tFinMs: 2000, texto: '', origen: 'usuario', elementosSenalados: [] }]),
+      {
+        politicaTranscripcion: 'externa',
+        transcribirAudio: async () => {
+          llamadasUsuario++;
+          return { proveedor: 'groq-whisper', segmentos: [{ inicioSeg: 0, finSeg: 1, texto: 'no debe volver' }] };
+        },
+      },
+    );
+    expect(llamadasUsuario).toBe(0);
+    expect(resUsuario.reporteCompleto.marcasDeVoz[0]?.texto).toBe('');
+  }, 20_000);
+});
+
+describe('v0.5.1: sin CUDA en onnxruntime-node, timeout de actualizar y aviso de borrado en voz', () => {
+  it('desactiva descarga de CUDA en package.json, CI y actualizar, y sube el timeout', () => {
+    const raiz = process.cwd();
+    const pkg = JSON.parse(readFileSync(join(raiz, 'package.json'), 'utf8')) as {
+      pnpm?: { onlyBuiltDependencies?: string[]; ignoredBuiltDependencies?: string[] };
+    };
+    expect(pkg.pnpm?.onlyBuiltDependencies ?? []).not.toContain('onnxruntime-node');
+    expect(pkg.pnpm?.ignoredBuiltDependencies ?? []).toContain('onnxruntime-node');
+
+    const workflow = readFileSync(join(raiz, '.github', 'workflows', 'verificar.yml'), 'utf8');
+    expect(workflow).toContain('ONNXRUNTIME_NODE_INSTALL_CUDA: skip');
+
+    expect(TIMEOUT_COMANDO_ACTUALIZAR_MS).toBeGreaterThanOrEqual(600_000);
+    const opts = opcionesEjecucionActualizar('/tmp/demo', {});
+    expect(opts.timeout).toBe(TIMEOUT_COMANDO_ACTUALIZAR_MS);
+    expect(opts.env.ONNXRUNTIME_NODE_INSTALL_CUDA).toBe('skip');
+
+    const optsExplicito = opcionesEjecucionActualizar('/tmp/demo', {
+      ONNXRUNTIME_NODE_INSTALL_CUDA: 'v12',
+    });
+    expect(optsExplicito.env.ONNXRUNTIME_NODE_INSTALL_CUDA).toBe('v12');
+  });
+
+  it('muestra aviso de borrado en vista previa de voz y limpia proyectoActual si falla refrescarEstado', () => {
+    const raiz = process.cwd();
+    expect(AVISO_BORRADO_VOZ_VISTA_PREVIA).toContain('video');
+    expect(AVISO_BORRADO_VOZ_VISTA_PREVIA).toContain('audio adjuntos');
+    expect(AVISO_BORRADO_VOZ_VISTA_PREVIA.toLowerCase()).toContain('descarta');
+
+    const vistaPrevia = readFileSync(
+      join(raiz, 'packages', 'extension', 'src', 'ui', 'senalar-y-hablar.ts'),
+      'utf8',
+    );
+    expect(vistaPrevia).toContain('AVISO_BORRADO_VOZ_VISTA_PREVIA');
+
+    const content = readFileSync(join(raiz, 'packages', 'extension', 'src', 'content.ts'), 'utf8');
+    const bloqueCatch = content.match(/catch\s*\{[\s\S]*?actualizarUiEstado\(\);/);
+    expect(bloqueCatch?.[0]).toContain('proyectoActual = undefined;');
   });
 });
