@@ -1,6 +1,6 @@
 {
   "name": "mesa-qa",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Herramienta agnóstica de QA visual, replay 30 s, maqueta en vivo, voz+láser y triaje a GitHub Projects",
   "license": "MIT",
@@ -32,11 +32,13 @@
     "probar": "node packages/server/dist/cli.js probar",
     "instalar": "node packages/server/dist/cli.js instalar",
     "actualizar": "node packages/server/dist/cli.js actualizar",
-    "extension": "node packages/server/dist/cli.js extension"
+    "extension": "node packages/server/dist/cli.js extension",
+    "descargar-whisper": "node packages/server/dist/cli.js descargar-whisper"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "esbuild"
+      "esbuild",
+      "onnxruntime-node"
     ]
   },
   "devDependencies": {

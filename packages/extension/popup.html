@@ -5,7 +5,7 @@
     <title>MesaDeQa</title>
     <style>
       body {
-        width: 310px;
+        width: 336px;
         margin: 0;
         padding: 14px;
         font-family: system-ui, -apple-system, sans-serif;
@@ -42,6 +42,48 @@
       }
       .clave { color: #9ca3af; }
       .valor { color: #f9fafb; font-weight: 600; word-break: break-all; }
+      .bloque-trans {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid #374151;
+      }
+      .fila-trans {
+        display: flex;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      select.selector {
+        width: 100%;
+        background: #111827;
+        color: #f9fafb;
+        border: 1px solid #4b5563;
+        border-radius: 7px;
+        padding: 5px 7px;
+        font-size: 11.5px;
+      }
+      select.selector:disabled { opacity: 0.55; }
+      #estado-trans {
+        font-size: 11px;
+        color: #93c5fd;
+        margin-top: 5px;
+        line-height: 1.35;
+      }
+      #estado-trans.aviso { color: #fcd34d; }
+      #estado-trans.ok { color: #6ee7b7; }
+      .btn-mini {
+        width: 100%;
+        margin-top: 6px;
+        border: 1px solid #3b82f6;
+        background: #1d4ed8;
+        color: #fff;
+        border-radius: 7px;
+        padding: 5px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-mini:hover { background: #2563eb; }
+      .btn-mini:disabled { opacity: 0.6; cursor: default; }
       .btn {
         width: 100%;
         border: 1px solid #374151;
@@ -98,7 +140,25 @@
       <div><span class="clave">Origen:</span> <span id="fuente" class="valor">—</span></div>
       <div><span class="clave">Destino:</span> <span id="destino" class="valor">—</span></div>
       <div><span class="clave">GitHub CLI:</span> <span id="gh" class="valor">—</span></div>
-      <div><span class="clave">Transcripción:</span> <span id="trans" class="valor">—</span></div>
+      <div class="bloque-trans">
+        <span class="clave">Transcripción de voz (Alt+V):</span>
+        <div class="fila-trans">
+          <select id="sel-trans" class="selector" disabled>
+            <option value="local">Local — Whisper en tu PC (privado)</option>
+            <option value="navegador">Navegador — Chrome/Google en vivo</option>
+            <option value="externa">Externa — API (Groq / Gemini / OpenAI)</option>
+            <option value="ninguna">Ninguna — solo video y señales</option>
+          </select>
+        </div>
+        <div id="wrap-modelo" class="fila-trans" style="display:none;">
+          <select id="sel-modelo" class="selector">
+            <option value="base">Whisper base (~75 MB, mejor precisión)</option>
+            <option value="tiny">Whisper tiny (~40 MB, más rápido)</option>
+          </select>
+        </div>
+        <div id="estado-trans">—</div>
+        <button id="btn-descargar-whisper" class="btn-mini" style="display:none;">Descargar Whisper local</button>
+      </div>
     </div>
     <button id="btn-testigo" class="btn primario" disabled>Activar Testigo 30 s (F5)</button>
     <div class="grid">

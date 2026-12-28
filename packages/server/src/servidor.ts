@@ -10,18 +10,26 @@ import {
   redactarCabeceras,
   redactarObjeto,
   redactarTexto,
+  type ElementoSenalado,
   type EstadoServidor,
+  type EstadoTranscripcionServidor,
   type InfoProyecto,
   type ManifiestoProyectoDev,
+  type ModeloWhisperLocal,
+  type PoliticaTranscripcion,
   type RespuestaReportar,
   type SegmentoReplay,
 } from '@mesa-qa/shared';
 import { z } from 'zod';
 import {
+  agregarOActualizarProyecto,
   cargarConfig,
   carpetaRespaldoDelProyecto,
+  combinarProyectoConExistente,
   esOrigenDeDesarrollo,
+  guardarConfig,
   resolverProyectoPorUrl,
+  rutaConfigGlobal,
   type ConfigMesaQa,
   type ProyectoQa,
 } from './config.js';
@@ -30,7 +38,18 @@ import { guardarReporteLocal, listarReportesLocales } from './destinos/local.js'
 import { obtenerInfoCompilacion } from './info-compilacion.js';
 import { concatenarSegmentosWebm, ffmpegDisponible } from './procesar-video.js';
 import { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
-import { proveedorTranscripcionDisponible } from './transcribir.js';
+import {
+  alinearMarcasConSenales,
+  extraerAudioOgg,
+  proveedorTranscripcionDisponible,
+  transcribirAudioGratuito,
+} from './transcribir.js';
+import {
+  carpetaModelosWhisper,
+  descargarModeloWhisper,
+  estadoDescargaWhisper,
+  modeloWhisperDescargado,
+} from './whisper-local.js';
 
 export { autodetectarProyectoDesdeRepo } from './resolver-repo.js';
 
@@ -293,14 +312,60 @@ export interface OpcionesServidor {
   puerto?: number;
   host?: string;
   modo?: 'global' | 'middleware';
+  rutaConfig?: string;
   obtenerConfig?: () => ConfigMesaQa;
   publicarGithub?: typeof publicarEnGithub;
   monitorGh?: MonitorGh;
+  alActualizarProyecto?: (proyecto: ProyectoQa) => void;
+}
+
+const esquemaActualizarTranscripcion = z.object({
+  proyectoId: z.string().min(1).optional(),
+  url: z.string().optional(),
+  transcripcion: z.enum(['local', 'navegador', 'externa', 'ninguna']),
+  modeloWhisper: z.enum(['tiny', 'base']).optional(),
+});
+
+const esquemaDescargarWhisper = z.object({
+  modelo: z.enum(['tiny', 'base']).optional(),
+});
+
+const esquemaTranscribirVoz = z.object({
+  videoBase64: z.string().min(1),
+  url: z.string().optional(),
+  proyectoId: z.string().optional(),
+  senalesDeVoz: z.array(z.unknown()).default([]),
+  inicioGrabacionMs: z.number().optional(),
+});
+
+function construirEstadoTranscripcion(
+  config: ConfigMesaQa,
+  proyecto?: ProyectoQa,
+): EstadoTranscripcionServidor {
+  const modelo: ModeloWhisperLocal = config.modeloWhisper ?? 'base';
+  const descarga = estadoDescargaWhisper();
+  const politica: PoliticaTranscripcion = proyecto?.transcripcion ?? 'local';
+  return {
+    whisperListo: modeloWhisperDescargado(modelo),
+    descargando: descarga.descargando,
+    ...(descarga.progreso !== undefined ? { progreso: descarga.progreso } : {}),
+    ...(descarga.error ? { errorDescarga: descarga.error } : {}),
+    modelo,
+    carpetaModelos: carpetaModelosWhisper(),
+    llavesDetectadas: {
+      groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+      gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      whisperBin: Boolean(process.env.MESA_QA_WHISPER_BIN?.trim()),
+    },
+    proveedorEfectivo: proveedorTranscripcionDisponible(politica, modelo),
+  };
 }
 
 export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
   const modo = opciones.modo ?? 'global';
-  const obtenerConfig = opciones.obtenerConfig ?? (() => cargarConfig());
+  const rutaConfig = opciones.rutaConfig ?? rutaConfigGlobal();
+  const obtenerConfig = opciones.obtenerConfig ?? (() => cargarConfig(rutaConfig));
   const subirAGithub = opciones.publicarGithub ?? publicarEnGithub;
   const monitorGh = opciones.monitorGh ?? crearMonitorGh();
   monitorGh.refrescar();
@@ -360,7 +425,10 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         commit: infoBuild.commit,
         ffmpeg,
         gh: monitorGh.estado(),
-        transcripcion: proveedorTranscripcionDisponible(config.proyectos[0]?.transcripcion ?? 'local'),
+        transcripcion: proveedorTranscripcionDisponible(
+          config.proyectos[0]?.transcripcion ?? 'local',
+          config.modeloWhisper ?? 'base',
+        ),
         proyectos: config.proyectos.map((p) => ({
           id: p.id,
           nombre: p.nombre,
@@ -376,6 +444,163 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
       const proyecto = resolverProyectoPorUrl(config, targetUrl);
       const info = convertirAInfoProyecto(proyecto, targetUrl, config);
       responderJson(res, 200, info, origenCors);
+      return;
+    }
+
+    if (metodo === 'GET' && ruta === '/transcripcion/estado') {
+      const targetUrl = urlObj.searchParams.get('url') ?? '';
+      const proyecto = targetUrl
+        ? resolverProyectoPorUrl(config, targetUrl)
+        : config.proyectos[0];
+      responderJson(
+        res,
+        200,
+        construirEstadoTranscripcion(config, proyecto),
+        origenCors,
+      );
+      return;
+    }
+
+    if (metodo === 'POST' && ruta === '/transcripcion/descargar') {
+      const body = await leerCuerpoJson(req);
+      const parsed = esquemaDescargarWhisper.safeParse(body);
+      if (!parsed.success) {
+        responderJson(res, 400, { ok: false, error: 'Modelo inválido. Usa tiny o base.' }, origenCors);
+        return;
+      }
+      const modelo: ModeloWhisperLocal = parsed.data.modelo ?? config.modeloWhisper ?? 'base';
+      if (parsed.data.modelo && !opciones.obtenerConfig) {
+        const confDisco = cargarConfig(rutaConfig);
+        guardarConfig({ ...confDisco, modeloWhisper: modelo }, rutaConfig);
+      }
+      void descargarModeloWhisper(modelo).catch(() => undefined);
+      responderJson(
+        res,
+        200,
+        {
+          ok: true,
+          estado: construirEstadoTranscripcion({ ...config, modeloWhisper: modelo }, config.proyectos[0]),
+        },
+        origenCors,
+      );
+      return;
+    }
+
+    if (metodo === 'POST' && ruta === '/proyecto/transcripcion') {
+      const body = await leerCuerpoJson(req);
+      const parsed = esquemaActualizarTranscripcion.safeParse(body);
+      if (!parsed.success) {
+        responderJson(
+          res,
+          400,
+          { ok: false, error: 'Solicitud inválida.', detalle: parsed.error.flatten() },
+          origenCors,
+        );
+        return;
+      }
+      const confDisco = cargarConfig(rutaConfig);
+      const existente =
+        (parsed.data.proyectoId
+          ? confDisco.proyectos.find((p) => p.id === parsed.data.proyectoId)
+          : undefined) ??
+        (parsed.data.url ? resolverProyectoPorUrl(confDisco, parsed.data.url) : undefined) ??
+        config.proyectos[0];
+
+      if (!existente) {
+        responderJson(
+          res,
+          404,
+          { ok: false, error: 'No se encontró el proyecto para actualizar su transcripción.' },
+          origenCors,
+        );
+        return;
+      }
+
+      const { proyecto: actualizado } = combinarProyectoConExistente(existente, {
+        id: existente.id,
+        transcripcion: parsed.data.transcripcion,
+      });
+      const nuevaConfig: ConfigMesaQa = {
+        ...agregarOActualizarProyecto(confDisco, actualizado),
+        ...(parsed.data.modeloWhisper ? { modeloWhisper: parsed.data.modeloWhisper } : {}),
+      };
+      guardarConfig(nuevaConfig, rutaConfig);
+      opciones.alActualizarProyecto?.(actualizado);
+      responderJson(
+        res,
+        200,
+        {
+          ok: true,
+          proyecto: convertirAInfoProyecto(actualizado, parsed.data.url ?? '', nuevaConfig),
+          estadoTranscripcion: construirEstadoTranscripcion(nuevaConfig, actualizado),
+        },
+        origenCors,
+      );
+      return;
+    }
+
+    if (metodo === 'POST' && ruta === '/transcribir') {
+      const body = await leerCuerpoJson(req);
+      const parsed = esquemaTranscribirVoz.safeParse(body);
+      if (!parsed.success) {
+        responderJson(
+          res,
+          400,
+          { ok: false, error: 'Datos de transcripción inválidos.', detalle: parsed.error.flatten() },
+          origenCors,
+        );
+        return;
+      }
+      const proyecto =
+        (parsed.data.proyectoId
+          ? config.proyectos.find((p) => p.id === parsed.data.proyectoId)
+          : undefined) ??
+        (parsed.data.url ? resolverProyectoPorUrl(config, parsed.data.url) : undefined) ??
+        config.proyectos[0];
+      const politica: PoliticaTranscripcion = proyecto?.transcripcion ?? 'local';
+      const modeloWhisper: ModeloWhisperLocal = config.modeloWhisper ?? 'base';
+
+      if (politica === 'ninguna' || politica === 'navegador') {
+        responderJson(res, 200, { ok: true, proveedor: politica, marcasDeVoz: [] }, origenCors);
+        return;
+      }
+
+      const tempDir = mkdtempSync(join(tmpdir(), 'mesa-qa-trans-'));
+      try {
+        const videoPath = join(tempDir, 'voz.webm');
+        const audioPath = join(tempDir, 'audio.ogg');
+        const idx = parsed.data.videoBase64.indexOf(',');
+        const raw =
+          parsed.data.videoBase64.startsWith('data:') && idx !== -1
+            ? parsed.data.videoBase64.slice(idx + 1)
+            : parsed.data.videoBase64;
+        writeFileSync(videoPath, Buffer.from(raw, 'base64'));
+
+        const tieneAudio = await extraerAudioOgg(videoPath, audioPath);
+        if (!tieneAudio) {
+          responderJson(res, 200, { ok: true, proveedor: 'sin-audio', marcasDeVoz: [] }, origenCors);
+          return;
+        }
+
+        const trans = await transcribirAudioGratuito(audioPath, politica, {
+          modeloWhisper,
+          autoDescargarWhisper: false,
+        });
+        const inicioBase = parsed.data.inicioGrabacionMs ?? 0;
+        const senales = parsed.data.senalesDeVoz as ElementoSenalado[];
+        const marcasDeVoz =
+          trans.segmentos.length > 0
+            ? alinearMarcasConSenales(trans.segmentos, senales, inicioBase)
+            : [];
+        responderJson(
+          res,
+          200,
+          { ok: true, proveedor: trans.proveedor, marcasDeVoz },
+          origenCors,
+        );
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
       return;
     }
 
@@ -487,7 +712,10 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
           reporte: reporteSeguro,
           adjuntosBase64: parsed.data.adjuntosBase64,
         },
-        { politicaTranscripcion: proyecto?.transcripcion ?? 'local' },
+        {
+          politicaTranscripcion: proyecto?.transcripcion ?? 'local',
+          modeloWhisper: config.modeloWhisper ?? 'base',
+        },
       );
 
       const respuesta: RespuestaReportar = {
@@ -620,11 +848,13 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
     if (!cacheProyecto) {
       cacheProyecto = await autodetectarProyectoDesdeRepo(opciones.rutaRepo, opciones.proyecto);
     }
+    const confGlobal = cargarConfig();
     return {
       puerto: 4747,
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
       porDefecto: cacheProyecto.id,
       extensionesPermitidas: [],
+      modeloWhisper: confGlobal.modeloWhisper ?? 'base',
       skillsInstaladas: [],
       proyectos: [cacheProyecto],
     };
@@ -632,14 +862,21 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
 
   const manejador = crearManejadorMesaQa({
     modo: 'middleware',
-    obtenerConfig: () => ({
-      puerto: 4747,
-      carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
-      porDefecto: cacheProyecto?.id,
-      extensionesPermitidas: [],
-      skillsInstaladas: [],
-      proyectos: cacheProyecto ? [cacheProyecto] : [],
-    }),
+    obtenerConfig: () => {
+      const confGlobal = cargarConfig();
+      return {
+        puerto: 4747,
+        carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
+        porDefecto: cacheProyecto?.id,
+        extensionesPermitidas: [],
+        modeloWhisper: confGlobal.modeloWhisper ?? 'base',
+        skillsInstaladas: [],
+        proyectos: cacheProyecto ? [cacheProyecto] : [],
+      };
+    },
+    alActualizarProyecto: (actualizado) => {
+      cacheProyecto = actualizado;
+    },
     publicarGithub: opciones.publicarGithub,
     monitorGh,
   });
@@ -686,7 +923,10 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
             fuente: 'paquete-dev',
             framework: opciones.framework,
             ghAutenticado: monitorGh.estado(),
-            transcripcionDisponible: proveedorTranscripcionDisponible(proyecto?.transcripcion ?? 'local'),
+            transcripcionDisponible: proveedorTranscripcionDisponible(
+              proyecto?.transcripcion ?? 'local',
+              config.modeloWhisper ?? 'base',
+            ),
           };
           responderJson(res, 200, manifiesto, acceso.origenCors);
         } catch (error) {

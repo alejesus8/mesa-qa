@@ -153,15 +153,17 @@ Abre tu aplicación en el navegador, verifica en el popup de la extensión que d
 
 ## Transcripción de voz y privacidad (`Alt + V`)
 
-Cada proyecto declara explícitamente su política en `transcripcion`:
+Puedes cambiar la política de cada proyecto **directamente desde el selector en el popup de la extensión** (sin tocar JSON ni terminal):
 
-- **`"local"` (por defecto):** **no** envía audio fuera del computador. Desactiva `webkitSpeechRecognition` del navegador (en Chrome envía la voz a Google) y **no** usa llaves `GROQ_API_KEY`, `GEMINI_API_KEY` ni `OPENAI_API_KEY` aunque existan en el entorno; solo usa Whisper local (`MESA_QA_WHISPER_BIN`) si está configurado.
-- **`"ninguna"`:** desactiva toda transcripción (ni navegador, ni local, ni externa); guarda el audio/video local para revisión manual.
-- **`"externa"` (requiere permiso explícito):** habilita el aviso previo y permite:
-  1. `Web Speech API` (`es-CO`) en el navegador (en Chrome envía audio a Google).
-  2. La cadena opcional del servidor: `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENAI_API_KEY` → `MESA_QA_WHISPER_BIN` → `web-speech+ia`.
+- **`"local"` (por defecto, 100 % privado):** usa **Whisper ONNX embebido** (`@huggingface/transformers`, se instala con `pnpm install` sin Python ni compilación C++). El modelo se descarga una sola vez fuera de Git en `~/.mesa-qa/modelos/` desde el botón **«Descargar Whisper»** del popup o con `mesa-qa descargar-whisper [--modelo base|tiny]` (`base` ~75 MB recomendado, `tiny` ~40 MB más rápido). **No** envía audio a Google ni usa llaves `GROQ_API_KEY`, `GEMINI_API_KEY` ni `OPENAI_API_KEY` aunque existan en el entorno. Si defines `MESA_QA_WHISPER_BIN`, lo prioriza.
+- **`"navegador"`:** activa `Web Speech API` (`es-CO`) para subtítulos en vivo en Chrome/Edge *(Chrome envía tu voz a Google)*. No usa API keys en el servidor.
+- **`"externa"` (requiere permiso explícito):** habilita `Web Speech API` y la cadena del servidor `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENAI_API_KEY` → `MESA_QA_WHISPER_BIN` → Whisper embebido → `web-speech+ia`.
+- **`"ninguna"`:** desactiva toda transcripción; guarda solo video y señales locales.
 
-Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explícito de privacidad** y exige confirmación del usuario.
+Antes de grabar, MesaDeQa muestra un **aviso de privacidad** y exige confirmación. Al terminar, muestra la **vista previa editable** de cada frase alineada con tus clics (`Pin 1`), recuadros (`Área 2`) y trazos láser antes de enviar.
+
+### Cómo se combina tu voz con lo que señalas
+Whisper solo devuelve cada frase con su intervalo `[inicioSeg, finSeg]`. Al mismo tiempo, MesaDeQa registra el milisegundo exacto (`tMs`) y el `archivo:línea` de cada clic, recuadro o trazo. Después, `alinearMarcasConSenales` cruza ambos tiempos con un margen de `± 800 ms` (y si hiciste un clic o recuadro en una pausa breve de hasta `2,5 s`, lo asigna a la frase más cercana). Además, los pines y recuadros se dibujan sobre el propio video y fotogramas PNG.
 
 ---
 
@@ -200,6 +202,7 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 | `mesa-qa instalar [--json] [--aplicar]` | Detecta el entorno, propone un plan (Vite vs servidor global) y aplica pasos seguros |
 | `mesa-qa actualizar [--simular] [--json]` | Actualiza MesaDeQa (`pull`, `install`, `build`, copia de extensión, skills existentes y avisos de migración) |
 | `mesa-qa extension --copiar-a <ruta>` | Copia la extensión (convierte rutas Windows en WSL) y avisa si quedó desactualizada |
+| `mesa-qa descargar-whisper [--modelo base\|tiny]` | Descarga el modelo Whisper ONNX local una sola vez en `~/.mesa-qa/modelos/` |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
 | `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` (`--agente`, `--proyecto`, `--solo-proyecto`, `--destino <carpeta>`) |
 | `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |

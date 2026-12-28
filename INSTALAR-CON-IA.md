@@ -126,7 +126,7 @@ Sirve para **cualquier** web (React, Vue, Svelte → Nivel 2 automático; Angula
     --ruta "$(pwd)"
   ```
    Si usa GitHub Projects v2, añade también `--project-owner`, `--project-number` y `--columna "Bandeja QA"`.
-   **Privacidad de voz:** por defecto se registra con `transcripcion: "local"` (sin enviar audio a Google ni usar llaves externas aunque estén en el entorno). Solo pasa `--transcripcion externa` si el usuario autorizó explícitamente enviar voz a terceros, o `--transcripcion ninguna` para desactivar toda transcripción.
+   **Privacidad de voz:** por defecto se registra con `transcripcion: "local"` (usa Whisper ONNX 100 % local en tu PC con `@huggingface/transformers`, sin enviar audio a Google ni usar llaves externas aunque estén en el entorno). El usuario puede cambiar entre `local`, `navegador`, `externa` o `ninguna` —y descargar el modelo Whisper con un clic— directamente desde el **popup de la extensión**, o ejecutar `mesa-qa descargar-whisper [--modelo base|tiny]`.
   Si el proyecto tiene cabeceras de contexto no sensibles, añade `--cabecera "x-tenant-id"`.
 
 - **Si NO usa GitHub o `gh` no está autenticado:**
