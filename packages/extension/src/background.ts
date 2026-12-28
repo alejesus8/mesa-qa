@@ -369,6 +369,97 @@ chrome.runtime.onMessage.addListener((msg: MensajeExtension, sender, sendRespons
     return true;
   }
 
+  if (msg.tipo === 'OBTENER_ESTADO_TRANSCRIPCION') {
+    resolverBackend(msg.url)
+      .then(async (backend) => {
+        if (!backend.servidorOk) {
+          sendResponse({ ok: false, error: 'Servidor desconectado.' });
+          return;
+        }
+        const headers = await headersExtension();
+        const resp = await fetch(
+          `${backend.endpointBase}/transcripcion/estado?url=${encodeURIComponent(msg.url)}`,
+          { headers, signal: AbortSignal.timeout(3000) },
+        );
+        const data = await resp.json();
+        sendResponse(resp.ok ? { ok: true, ...data } : { ok: false, error: data.error ?? `HTTP ${resp.status}` });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    return true;
+  }
+
+  if (msg.tipo === 'ACTUALIZAR_TRANSCRIPCION_PROYECTO') {
+    resolverBackend(msg.url)
+      .then(async (backend) => {
+        if (!backend.servidorOk) {
+          sendResponse({ ok: false, error: 'Servidor desconectado.' });
+          return;
+        }
+        const headers = await headersExtension({ 'content-type': 'application/json' });
+        const resp = await fetch(`${backend.endpointBase}/proyecto/transcripcion`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            proyectoId: msg.proyectoId,
+            url: msg.url,
+            transcripcion: msg.transcripcion,
+            ...(msg.modeloWhisper ? { modeloWhisper: msg.modeloWhisper } : {}),
+          }),
+        });
+        const data = await resp.json();
+        sendResponse(resp.ok ? data : { ok: false, error: data.error ?? `HTTP ${resp.status}` });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    return true;
+  }
+
+  if (msg.tipo === 'DESCARGAR_WHISPER') {
+    resolverBackend(msg.url)
+      .then(async (backend) => {
+        if (!backend.servidorOk) {
+          sendResponse({ ok: false, error: 'Servidor desconectado.' });
+          return;
+        }
+        const headers = await headersExtension({ 'content-type': 'application/json' });
+        const resp = await fetch(`${backend.endpointBase}/transcripcion/descargar`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ modelo: msg.modelo }),
+        });
+        const data = await resp.json();
+        sendResponse(resp.ok ? data : { ok: false, error: data.error ?? `HTTP ${resp.status}` });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    return true;
+  }
+
+  if (msg.tipo === 'TRANSCRIBIR_VOZ') {
+    const tabUrl = msg.url || sender.tab?.url || '';
+    resolverBackend(tabUrl)
+      .then(async (backend) => {
+        if (!backend.servidorOk) {
+          sendResponse({ ok: false, error: 'Servidor desconectado.' });
+          return;
+        }
+        const headers = await headersExtension({ 'content-type': 'application/json' });
+        const resp = await fetch(`${backend.endpointBase}/transcribir`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            videoBase64: msg.videoBase64,
+            url: tabUrl,
+            senalesDeVoz: msg.senalesDeVoz ?? [],
+            inicioGrabacionMs: msg.inicioGrabacionMs,
+          }),
+          signal: AbortSignal.timeout(120_000),
+        });
+        const data = await resp.json();
+        sendResponse(resp.ok ? data : { ok: false, error: data.error ?? `HTTP ${resp.status}` });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    return true;
+  }
+
   if (msg.tipo === 'ENVIAR_REPORTE') {
     const tabUrl = sender.tab?.url ?? '';
     resolverBackend(tabUrl)

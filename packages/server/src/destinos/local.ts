@@ -1,6 +1,11 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { PoliticaTranscripcion, ReporteDeQa, SolicitudReportar } from '@mesa-qa/shared';
+import type {
+  ModeloWhisperLocal,
+  PoliticaTranscripcion,
+  ReporteDeQa,
+  SolicitudReportar,
+} from '@mesa-qa/shared';
 import { formatearIssueMarkdown } from '../formatear-issue.js';
 import { extraerFotogramasClave } from '../procesar-video.js';
 import {
@@ -22,10 +27,21 @@ function decodificarDataUrlOBase64(entrada: string): Buffer {
   return Buffer.from(base64, 'base64');
 }
 
+/**
+ * Un texto vacío también es una revisión: si la persona borró la frase en la vista previa,
+ * volver a transcribir publicaría justo lo que quitó.
+ */
+export function marcasYaRevisadas(marcas: ReporteDeQa['marcasDeVoz']): boolean {
+  return marcas.some((m) => !m.texto.startsWith('(Sin transcripción'));
+}
+
 export async function guardarReporteLocal(
   carpetaBase: string,
   solicitud: SolicitudReportar,
-  opciones: { politicaTranscripcion?: PoliticaTranscripcion } = {},
+  opciones: {
+    politicaTranscripcion?: PoliticaTranscripcion;
+    modeloWhisper?: ModeloWhisperLocal;
+  } = {},
 ): Promise<ResultadoGuardadoLocal> {
   const fecha = solicitud.reporte.creadoEn.slice(0, 10) || new Date().toISOString().slice(0, 10);
   const idSeguro = solicitud.reporte.id.replace(/[^a-zA-Z0-9_-]/g, '-');
@@ -72,17 +88,20 @@ export async function guardarReporteLocal(
       if (tieneAudio) {
         adjuntos.audioOgg = rutaAudioOgg;
         archivosBinarios.push(rutaAudioOgg);
-        const trans = await transcribirAudioGratuito(
-          rutaAudioOgg,
-          opciones.politicaTranscripcion ?? 'local',
-        );
-        if (trans.segmentos.length > 0) {
-          const inicioBase = solicitud.reporte.inicioGrabacionMs ?? Date.parse(solicitud.reporte.creadoEn);
-          marcasDeVozFinales = alinearMarcasConSenales(
-            trans.segmentos,
-            solicitud.reporte.senalesDeVoz,
-            Number.isFinite(inicioBase) ? inicioBase : Date.now(),
+        if (!marcasYaRevisadas(marcasDeVozFinales)) {
+          const trans = await transcribirAudioGratuito(
+            rutaAudioOgg,
+            opciones.politicaTranscripcion ?? 'local',
+            { modeloWhisper: opciones.modeloWhisper },
           );
+          if (trans.segmentos.length > 0) {
+            const inicioBase = solicitud.reporte.inicioGrabacionMs ?? Date.parse(solicitud.reporte.creadoEn);
+            marcasDeVozFinales = alinearMarcasConSenales(
+              trans.segmentos,
+              solicitud.reporte.senalesDeVoz,
+              Number.isFinite(inicioBase) ? inicioBase : Date.now(),
+            );
+          }
         }
       }
     }

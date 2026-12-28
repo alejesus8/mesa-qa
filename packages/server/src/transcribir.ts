@@ -1,8 +1,14 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { promisify } from 'node:util';
-import type { ElementoSenalado, MarcaDeVoz, PoliticaTranscripcion } from '@mesa-qa/shared';
+import type {
+  ElementoSenalado,
+  MarcaDeVoz,
+  ModeloWhisperLocal,
+  PoliticaTranscripcion,
+} from '@mesa-qa/shared';
 import { rutaFfmpeg } from './procesar-video.js';
+import { modeloWhisperDescargado, transcribirConWhisperEmbebido } from './whisper-local.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -11,6 +17,8 @@ export type ProveedorTranscripcion =
   | 'gemini'
   | 'openai-whisper'
   | 'whisper-local'
+  | 'whisper-embebido'
+  | 'navegador'
   | 'solo-local'
   | 'ninguna'
   | 'web-speech+ia';
@@ -29,21 +37,26 @@ export interface ResultadoTranscripcion {
 /**
  * Devuelve el proveedor efectivo respetando la política de privacidad del proyecto:
  * - `'ninguna'`: no transcribe.
- * - `'local'` (por defecto): solo Whisper local; ignora llaves de Groq/Gemini/OpenAI.
+ * - `'navegador'`: usa solo `Web Speech API` en Chrome/Edge (no en servidor).
+ * - `'local'` (por defecto): Whisper local binario o Whisper ONNX embebido; ignora API keys externas.
  * - `'externa'`: habilita APIs externas si sus llaves están en el entorno.
  */
 export function proveedorTranscripcionDisponible(
   politica: PoliticaTranscripcion = 'local',
+  modeloWhisper: ModeloWhisperLocal = 'base',
 ): ProveedorTranscripcion {
   if (politica === 'ninguna') return 'ninguna';
+  if (politica === 'navegador') return 'navegador';
   if (politica === 'local') {
     if (process.env.MESA_QA_WHISPER_BIN?.trim()) return 'whisper-local';
+    if (modeloWhisperDescargado(modeloWhisper)) return 'whisper-embebido';
     return 'solo-local';
   }
   if (process.env.GROQ_API_KEY?.trim()) return 'groq-whisper';
   if (process.env.GEMINI_API_KEY?.trim()) return 'gemini';
   if (process.env.OPENAI_API_KEY?.trim()) return 'openai-whisper';
   if (process.env.MESA_QA_WHISPER_BIN?.trim()) return 'whisper-local';
+  if (modeloWhisperDescargado(modeloWhisper)) return 'whisper-embebido';
   return 'web-speech+ia';
 }
 
@@ -189,17 +202,24 @@ async function transcribirConOpenai(rutaAudio: string, apiKey: string): Promise<
 /**
  * Transcribe un audio respetando explícitamente `politica`:
  * - `'ninguna'`: omite toda transcripción.
- * - `'local'` (por defecto): solo ejecuta Whisper local si `MESA_QA_WHISPER_BIN` existe;
+ * - `'navegador'`: no transcribe en servidor (ya lo hizo el navegador en vivo).
+ * - `'local'` (por defecto): solo ejecuta Whisper local binario o Whisper ONNX embebido;
  *   NUNCA envía el audio a Groq, Gemini ni OpenAI aunque haya llaves en el entorno.
- * - `'externa'`: habilita Groq → Gemini → OpenAI → Whisper local → `web-speech+ia`.
+ * - `'externa'`: habilita Groq → Gemini → OpenAI → Whisper local → Whisper embebido → `web-speech+ia`.
  */
 export async function transcribirAudioGratuito(
   rutaAudio: string,
   politica: PoliticaTranscripcion = 'local',
+  opciones: { modeloWhisper?: ModeloWhisperLocal; autoDescargarWhisper?: boolean } = {},
 ): Promise<ResultadoTranscripcion> {
   if (politica === 'ninguna') {
     return { proveedor: 'ninguna', segmentos: [] };
   }
+  if (politica === 'navegador') {
+    return { proveedor: 'navegador', segmentos: [] };
+  }
+
+  const modeloWhisper = opciones.modeloWhisper ?? 'base';
 
   if (politica === 'externa') {
     const groqKey = process.env.GROQ_API_KEY?.trim();
@@ -253,6 +273,18 @@ export async function transcribirAudioGratuito(
         .filter((s) => s.texto.length > 0);
       if (segmentos.length > 0) return { proveedor: 'whisper-local', segmentos };
     } catch {
+      // Continuar al Whisper embebido.
+    }
+  }
+
+  const puedeUsarEmbebido =
+    modeloWhisperDescargado(modeloWhisper) ||
+    (politica === 'local' && opciones.autoDescargarWhisper === true);
+  if (puedeUsarEmbebido) {
+    try {
+      const segmentos = await transcribirConWhisperEmbebido(rutaAudio, { modelo: modeloWhisper });
+      if (segmentos.length > 0) return { proveedor: 'whisper-embebido', segmentos };
+    } catch {
       // Continuar al fallback manual/IA.
     }
   }
@@ -266,24 +298,57 @@ export async function transcribirAudioGratuito(
 /**
  * Cruza cada segmento transcrito con los puntos (① ② ③), áreas (▭) y trazos
  * realizados en una ventana de ±800 ms alrededor de la frase hablada.
+ * Además, si un clic o área ocurrió en una pausa breve (hasta 2500 ms) sin caer
+ * en ninguna frase, se asigna al segmento más cercano para no dejar señales huérfanas.
  */
 export function alinearMarcasConSenales(
   segmentos: readonly SegmentoTranscrito[],
   senales: readonly ElementoSenalado[],
   inicioGrabacionMs: number,
   margenMs = 800,
+  margenPausaMs = 2500,
 ): MarcaDeVoz[] {
-  return segmentos.map((seg) => {
+  const marcas: MarcaDeVoz[] = segmentos.map((seg) => {
     const tInicioMs = inicioGrabacionMs + Math.round(seg.inicioSeg * 1000);
     const tFinMs = inicioGrabacionMs + Math.round(Math.max(seg.finSeg, seg.inicioSeg) * 1000);
-    const elementosSenalados = senales.filter(
-      (s) => s.tMs >= tInicioMs - margenMs && s.tMs <= tFinMs + margenMs,
-    );
     return {
       tInicioMs,
       tFinMs,
       texto: seg.texto,
-      elementosSenalados,
+      elementosSenalados: [],
     };
   });
+
+  if (marcas.length === 0) return [];
+
+  for (const senal of senales) {
+    let asignada = false;
+    for (const marca of marcas) {
+      if (senal.tMs >= marca.tInicioMs - margenMs && senal.tMs <= marca.tFinMs + margenMs) {
+        marca.elementosSenalados.push(senal);
+        asignada = true;
+      }
+    }
+    if (!asignada && (senal.gesto === 'clic' || senal.gesto === 'area')) {
+      let mejorMarca: MarcaDeVoz | undefined;
+      let mejorDist = Infinity;
+      for (const marca of marcas) {
+        const dist =
+          senal.tMs < marca.tInicioMs
+            ? marca.tInicioMs - senal.tMs
+            : senal.tMs > marca.tFinMs
+              ? senal.tMs - marca.tFinMs
+              : 0;
+        if (dist < mejorDist) {
+          mejorDist = dist;
+          mejorMarca = marca;
+        }
+      }
+      if (mejorMarca && mejorDist <= margenPausaMs) {
+        mejorMarca.elementosSenalados.push(senal);
+      }
+    }
+  }
+
+  return marcas;
 }

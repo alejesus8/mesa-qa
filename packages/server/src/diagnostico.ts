@@ -8,6 +8,7 @@ import { evaluarCopiaExtension } from './extension-cli.js';
 import { obtenerInfoCompilacion } from './info-compilacion.js';
 import { ffmpegDisponible } from './procesar-video.js';
 import { autodetectarProyectoDesdeRepo, inspeccionarGitRepo } from './resolver-repo.js';
+import { modeloWhisperDescargado } from './whisper-local.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -271,7 +272,36 @@ export async function ejecutarDiagnostico(
     });
   }
 
-  // 8) Versiones (CLI/servidor vs extensión compilada vs @mesa-qa/vite)
+  // 8) Whisper local (solo si el proyecto usa transcripcion: "local")
+  if (proyectoDetectado.transcripcion === 'local') {
+    const tieneBin = Boolean(process.env.MESA_QA_WHISPER_BIN?.trim());
+    const modeloListo = modeloWhisperDescargado(config.modeloWhisper);
+    if (tieneBin) {
+      checks.push({ nombre: 'whisper', estado: 'ok', detalle: 'Binario MESA_QA_WHISPER_BIN configurado' });
+    } else if (modeloListo) {
+      checks.push({
+        nombre: 'whisper',
+        estado: 'ok',
+        detalle: `Whisper local "${config.modeloWhisper}" descargado y listo`,
+      });
+    } else {
+      checks.push({
+        nombre: 'whisper',
+        estado: 'aviso',
+        detalle: `Transcripción local activa sin modelo Whisper "${config.modeloWhisper}" descargado`,
+        causa: 'Sin el modelo local, Alt+V graba el video y señales pero no transcribe tu voz.',
+        arreglo: `mesa-qa descargar-whisper --modelo ${config.modeloWhisper}`,
+      });
+    }
+  } else {
+    checks.push({
+      nombre: 'whisper',
+      estado: 'omitido',
+      detalle: `Política actual del proyecto: ${proyectoDetectado.transcripcion}`,
+    });
+  }
+
+  // 9) Versiones (CLI/servidor vs extensión compilada vs @mesa-qa/vite)
   let ultimoCommitGit: string | undefined;
   try {
     const { stdout } = await execFileAsync('git', ['-C', raizBuscar, 'rev-parse', '--short', 'HEAD'], {

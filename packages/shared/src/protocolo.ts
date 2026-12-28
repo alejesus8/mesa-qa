@@ -10,7 +10,24 @@ export interface SegmentoReplay {
   base64: string;
 }
 
-export type PoliticaTranscripcion = 'local' | 'externa' | 'ninguna';
+export type PoliticaTranscripcion = 'local' | 'navegador' | 'externa' | 'ninguna';
+export type ModeloWhisperLocal = 'tiny' | 'base';
+
+export interface EstadoTranscripcionServidor {
+  whisperListo: boolean;
+  descargando: boolean;
+  progreso?: number;
+  errorDescarga?: string;
+  modelo: ModeloWhisperLocal;
+  carpetaModelos: string;
+  llavesDetectadas: {
+    groq: boolean;
+    gemini: boolean;
+    openai: boolean;
+    whisperBin: boolean;
+  };
+  proveedorEfectivo: string;
+}
 
 export interface InfoProyecto {
   id: string;
@@ -25,12 +42,12 @@ export interface InfoProyecto {
 
 /**
  * El reconocimiento en vivo del navegador (`webkitSpeechRecognition`) envía el
- * audio a Google en Chrome. Solo se habilita con permiso explícito (`externa`).
+ * audio a Google en Chrome. Solo se habilita con `'navegador'` o `'externa'`.
  */
 export function debeUsarReconocimientoNavegador(
   politica: PoliticaTranscripcion = 'local',
 ): boolean {
-  return politica === 'externa';
+  return politica === 'navegador' || politica === 'externa';
 }
 
 export function mensajeAvisoPrivacidadVoz(
@@ -39,10 +56,13 @@ export function mensajeAvisoPrivacidadVoz(
   if (politica === 'externa') {
     return 'Este proyecto tiene transcripción "externa" habilitada. En Chrome, el reconocimiento de voz en vivo envía el audio a Google, y si el servidor tiene llaves de Groq, Gemini u OpenAI configuradas también podrá enviar el audio a esos servicios externos. No grabes datos reales ni sensibles.';
   }
+  if (politica === 'navegador') {
+    return 'Este proyecto usa transcripción "navegador". Chrome enviará tu voz a Google para generar los subtítulos en vivo; el servidor no usará llaves externas de Groq, Gemini ni OpenAI. No grabes datos reales ni sensibles.';
+  }
   if (politica === 'ninguna') {
     return 'Este proyecto tiene transcripción "ninguna". No se enviará audio a Google ni a servicios externos, y el servidor no transcribirá la grabación. Solo se guardará el video/audio local para revisión manual. No grabes datos reales ni sensibles.';
   }
-  return 'Este proyecto usa transcripción "local". No se enviará audio a Google (el reconocimiento en vivo del navegador queda desactivado) ni se usarán llaves de Groq, Gemini u OpenAI aunque existan en el entorno; solo se usará Whisper local si está configurado. No grabes datos reales ni sensibles.';
+  return 'Este proyecto usa transcripción "local". Whisper corre 100 % en tu computador: no se enviará audio a Google (el reconocimiento en vivo del navegador queda desactivado) ni se usarán llaves de Groq, Gemini u OpenAI aunque existan en el entorno. No grabes datos reales ni sensibles.';
 }
 
 export interface ManifiestoProyectoDev {
@@ -99,6 +119,22 @@ export type MensajeExtension =
   | { tipo: 'INICIAR_GRABACION_VOZ' }
   | { tipo: 'DETENER_GRABACION_VOZ' }
   | { tipo: 'ENVIAR_REPORTE'; payload: unknown }
+  | { tipo: 'OBTENER_ESTADO_TRANSCRIPCION'; url: string }
+  | {
+      tipo: 'ACTUALIZAR_TRANSCRIPCION_PROYECTO';
+      url: string;
+      proyectoId: string;
+      transcripcion: PoliticaTranscripcion;
+      modeloWhisper?: ModeloWhisperLocal;
+    }
+  | { tipo: 'DESCARGAR_WHISPER'; url: string; modelo?: ModeloWhisperLocal }
+  | {
+      tipo: 'TRANSCRIBIR_VOZ';
+      url: string;
+      videoBase64: string;
+      senalesDeVoz?: unknown[];
+      inicioGrabacionMs?: number;
+    }
   | { tipo: 'COMANDO_QA'; modo: ModoDeQa }
   | { tipo: 'OBTENER_ESTADO_POPUP' }
   | { tipo: 'ACTIVAR_TESTIGO_TAB'; tabId: number }

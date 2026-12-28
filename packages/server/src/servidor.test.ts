@@ -418,7 +418,8 @@ describe('multi-IA: proveedor de transcripción e instalación de skill', () => 
       expect(proveedorTranscripcionDisponible('ninguna')).toBe('ninguna');
 
       delete process.env.MESA_QA_WHISPER_BIN;
-      expect(proveedorTranscripcionDisponible('local')).toBe('solo-local');
+      expect(['solo-local', 'whisper-embebido']).toContain(proveedorTranscripcionDisponible('local'));
+      expect(proveedorTranscripcionDisponible('navegador')).toBe('navegador');
       expect(proveedorTranscripcionDisponible('externa')).toBe('groq-whisper');
     } finally {
       for (const k of claves) {
@@ -977,11 +978,13 @@ describe('P2: privacidad de voz, reglas seguras de triaje e instalar-skill', () 
     expect(debeUsarReconocimientoNavegador()).toBe(false);
     expect(debeUsarReconocimientoNavegador('local')).toBe(false);
     expect(debeUsarReconocimientoNavegador('ninguna')).toBe(false);
+    expect(debeUsarReconocimientoNavegador('navegador')).toBe(true);
     expect(debeUsarReconocimientoNavegador('externa')).toBe(true);
 
     expect(mensajeAvisoPrivacidadVoz('externa')).toContain('Google');
     expect(mensajeAvisoPrivacidadVoz('externa')).toContain('Groq, Gemini u OpenAI');
-    expect(mensajeAvisoPrivacidadVoz('local')).toContain('No se enviará audio a Google');
+    expect(mensajeAvisoPrivacidadVoz('navegador')).toContain('Google');
+    expect(mensajeAvisoPrivacidadVoz('local')).toContain('no se enviará audio a Google');
     expect(mensajeAvisoPrivacidadVoz('ninguna')).toContain('no transcribirá');
   });
 

@@ -5,12 +5,17 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ejecutarActualizar } from './actualizar.js';
+import { esquemaConfigMesaQa } from './config.js';
+import { marcasYaRevisadas } from './destinos/local.js';
 import { ejecutarDiagnostico } from './diagnostico.js';
 import { copiarExtensionA, evaluarCopiaExtension, normalizarRutaWsl } from './extension-cli.js';
 import { ejecutarInstalar } from './instalar.js';
 import { refrescarSkillsExistentes } from './instalar-skill.js';
 import { ejecutarPruebaQa } from './probar.js';
+import { rutaFfmpeg } from './procesar-video.js';
 import { iniciarServidorMesaQa } from './servidor.js';
+import { alinearMarcasConSenales } from './transcribir.js';
+import { audioAPcmFloat32, transcribirConWhisperEmbebido } from './whisper-local.js';
 
 const execFileAsync = promisify(execFile);
 const temporales: string[] = [];
@@ -48,6 +53,7 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
       'tablero',
       'complemento',
       'extension',
+      'whisper',
       'versiones',
     ]);
     const ffmpeg = res.checks.find((c) => c.nombre === 'ffmpeg');
@@ -215,6 +221,7 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
         puerto: 4747,
         carpetaPorDefecto: crearTempDir(),
         extensionesPermitidas: [],
+        modeloWhisper: 'base',
         skillsInstaladas: [],
         proyectos: [],
       }),
@@ -223,7 +230,7 @@ describe('P3: diagnostico, probar, instalar, WSL y commit en /salud', () => {
       const resp = await fetch(`http://127.0.0.1:${puerto}/salud`);
       expect(resp.status).toBe(200);
       const data = (await resp.json()) as { version: string; commit?: string };
-      expect(data.version).toBe('0.4.0');
+      expect(data.version).toBe('0.5.0');
       expect(typeof data.commit).toBe('string');
       expect((data.commit ?? '').length).toBeGreaterThan(0);
     } finally {
@@ -363,5 +370,200 @@ describe('mesa-qa actualizar y refresco seguro de skills', () => {
     expect(actualizadas).toEqual([mdcPath]);
     expect(readFileSync(mdcPath, 'utf8')).toContain('alwaysApply: false');
     expect(readFileSync(mdcPath, 'utf8')).toContain('# Nueva');
+  });
+});
+
+describe('v0.5.0: Whisper local embebido, selector de popup y alineación en pausas', () => {
+  it('convierte audio real con ffmpeg a PCM Float32 16 kHz y mapea chunks de Whisper', async () => {
+    const dir = crearTempDir();
+    const audioPath = join(dir, 'tono.ogg');
+    await execFileAsync(rutaFfmpeg(), [
+      '-y',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-c:a', 'libopus', '-b:a', '32k',
+      audioPath,
+    ]);
+
+    const pcm = await audioAPcmFloat32(audioPath);
+    expect(pcm).toBeInstanceOf(Float32Array);
+    expect(pcm.length).toBeGreaterThan(8000);
+
+    let opcionesRecibidas: Record<string, unknown> | undefined;
+    const segmentos = await transcribirConWhisperEmbebido(audioPath, {
+      ejecutarAsr: async (_input, opts) => {
+        opcionesRecibidas = opts;
+        return {
+          chunks: [
+            { timestamp: [0, 1.5], text: ' Este botón está corrido ' },
+            { timestamp: [2.0, null], text: 'y aquí falta espacio' },
+          ],
+        };
+      },
+    });
+    expect(opcionesRecibidas?.language).toBe('spanish');
+    expect(opcionesRecibidas?.task).toBe('transcribe');
+    expect(opcionesRecibidas?.return_timestamps).toBe(true);
+    expect(segmentos).toHaveLength(2);
+    expect(segmentos[0]).toEqual({ inicioSeg: 0, finSeg: 1.5, texto: 'Este botón está corrido' });
+    expect(segmentos[1]?.texto).toBe('y aquí falta espacio');
+    expect(segmentos[1]?.finSeg).toBeGreaterThan(2.0);
+  }, 20_000);
+
+  it('asigna al segmento más cercano un clic hecho en una pausa breve (hasta 2500 ms)', () => {
+    const el = {
+      selector: 'button.guardar',
+      etiqueta: 'button',
+      texto: 'Guardar',
+      rect: { x: 0, y: 0, width: 100, height: 40 },
+      atributosClave: {},
+      estilosComputados: {},
+      origen: { componente: 'BotonGuardar', fuente: 'react-fiber' as const },
+      arbolComponentes: ['BotonGuardar'],
+    };
+    const marcas = alinearMarcasConSenales(
+      [
+        { inicioSeg: 0, finSeg: 1, texto: 'Primero miro aquí' },
+        { inicioSeg: 5, finSeg: 6, texto: 'Luego subo esto' },
+      ],
+      [
+        { tMs: 2500, gesto: 'clic', pinNumero: 1, x: 10, y: 10, elemento: el, elementosEnArea: [] },
+      ],
+      0,
+    );
+    expect(marcas[0]?.elementosSenalados).toHaveLength(1);
+    expect(marcas[0]?.elementosSenalados[0]?.pinNumero).toBe(1);
+    expect(marcas[1]?.elementosSenalados).toHaveLength(0);
+  });
+
+  it('GET /transcripcion/estado y POST /proyecto/transcripcion persisten sin borrar campos y bloquean web', async () => {
+    const dir = crearTempDir();
+    const configPath = join(dir, 'config.json');
+    const configInicial = esquemaConfigMesaQa.parse({
+      carpetaPorDefecto: dir,
+      proyectos: [
+        {
+          id: 'mi-app',
+          nombre: 'Mi App',
+          rutaLocal: dir,
+          origenes: ['http://localhost:5173'],
+          respaldoLocal: join(dir, 'respaldo'),
+          destino: {
+            tipo: 'github',
+            repo: 'tu-usuario/mi-app',
+            etiqueta: 'qa:entrada',
+            mediaRelease: '_qa-media',
+            project: { owner: 'tu-usuario', number: 2, columna: 'Bandeja QA' },
+          },
+        },
+      ],
+    });
+    writeFileSync(configPath, JSON.stringify(configInicial, null, 2), 'utf8');
+
+    const { server, puerto } = await iniciarServidorMesaQa({
+      puerto: 0,
+      rutaConfig: configPath,
+    });
+    try {
+      const base = `http://127.0.0.1:${puerto}`;
+      const est = await (await fetch(`${base}/transcripcion/estado?url=http://localhost:5173`)).json() as {
+        modelo: string;
+        llavesDetectadas: Record<string, boolean>;
+      };
+      expect(est.modelo).toBe('base');
+      expect(typeof est.llavesDetectadas.groq).toBe('boolean');
+
+      // Página web bloqueada con 403
+      const webBloq = await fetch(`${base}/proyecto/transcripcion`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://sitio-externo.example',
+        },
+        body: JSON.stringify({ proyectoId: 'mi-app', transcripcion: 'externa' }),
+      });
+      expect(webBloq.status).toBe(403);
+
+      // Cliente local/extensión sí puede cambiar la política y conserva respaldoLocal y project
+      const okRes = await fetch(`${base}/proyecto/transcripcion`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          proyectoId: 'mi-app',
+          transcripcion: 'navegador',
+          modeloWhisper: 'tiny',
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      const guardado = JSON.parse(readFileSync(configPath, 'utf8')) as {
+        modeloWhisper: string;
+        proyectos: Array<{
+          transcripcion: string;
+          respaldoLocal?: string;
+          destino: { project?: { number: number } };
+        }>;
+      };
+      expect(guardado.modeloWhisper).toBe('tiny');
+      expect(guardado.proyectos[0]?.transcripcion).toBe('navegador');
+      expect(guardado.proyectos[0]?.respaldoLocal).toBe(join(dir, 'respaldo'));
+      expect(guardado.proyectos[0]?.destino.project?.number).toBe(2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('una página sin proyecto nunca hereda la política de voz de otro proyecto', async () => {
+    const dir = crearTempDir();
+    const configPath = join(dir, 'config.json');
+    const ajeno = {
+      id: 'ajeno',
+      nombre: 'Ajeno',
+      rutaLocal: dir,
+      origenes: ['http://localhost:5001'],
+      // `ninguna` delata la herencia igual que `externa`, sin llamar a un servicio.
+      transcripcion: 'ninguna',
+      destino: { tipo: 'local', carpeta: dir },
+    };
+    writeFileSync(configPath, JSON.stringify({ carpetaPorDefecto: dir, proyectos: [ajeno] }), 'utf8');
+    const video = join(dir, 'voz.webm');
+    await execFileAsync(rutaFfmpeg(), [
+      '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', video,
+    ]);
+
+    const modelosAntes = process.env.MESA_QA_MODELOS_DIR;
+    process.env.MESA_QA_MODELOS_DIR = join(dir, 'sin-modelos');
+    const { server, puerto } = await iniciarServidorMesaQa({ puerto: 0, rutaConfig: configPath });
+    const enviar = (ruta: string, cuerpo: unknown) =>
+      fetch(`http://127.0.0.1:${puerto}${ruta}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(cuerpo),
+      });
+    try {
+      const url = 'http://localhost:9999/';
+      const res = await enviar('/transcribir', {
+        url,
+        videoBase64: readFileSync(video).toString('base64'),
+      });
+      expect(((await res.json()) as { proveedor: string }).proveedor).toBe('solo-local');
+
+      const cambio = await enviar('/proyecto/transcripcion', {
+        proyectoId: 'no-existe',
+        url,
+        transcripcion: 'externa',
+      });
+      expect(cambio.status).toBe(404);
+      expect(readFileSync(configPath, 'utf8')).not.toContain('externa');
+    } finally {
+      if (modelosAntes === undefined) delete process.env.MESA_QA_MODELOS_DIR;
+      else process.env.MESA_QA_MODELOS_DIR = modelosAntes;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 20_000);
+
+  it('respeta la frase que la persona borró en la vista previa', () => {
+    const marca = (texto: string) => ({ tInicioMs: 0, tFinMs: 1, texto, elementosSenalados: [] });
+    expect(marcasYaRevisadas([marca('')])).toBe(true);
+    expect(marcasYaRevisadas([marca('(Sin transcripción en vivo)')])).toBe(false);
+    expect(marcasYaRevisadas([])).toBe(false);
   });
 });

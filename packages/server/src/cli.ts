@@ -28,6 +28,7 @@ import {
 import { iniciarMcpStdio } from './mcp.js';
 import { borrarPruebaReal, ejecutarPruebaQa } from './probar.js';
 import { iniciarServidorMesaQa } from './servidor.js';
+import { carpetaModelosWhisper, descargarModeloWhisper, MODELOS_WHISPER } from './whisper-local.js';
 
 interface ArgsParseados {
   valores: Map<string, string[]>;
@@ -151,14 +152,15 @@ async function comandoInit(argv: readonly string[]): Promise<void> {
     if (
       transcripcionRaw !== undefined &&
       transcripcionRaw !== 'local' &&
+      transcripcionRaw !== 'navegador' &&
       transcripcionRaw !== 'externa' &&
       transcripcionRaw !== 'ninguna'
     ) {
       throw new Error(
-        `--transcripcion inválida: "${transcripcionRaw}". Usa: local | externa | ninguna`,
+        `--transcripcion inválida: "${transcripcionRaw}". Usa: local | navegador | externa | ninguna`,
       );
     }
-    const transcripcion = transcripcionRaw as 'local' | 'externa' | 'ninguna' | undefined;
+    const transcripcion = transcripcionRaw as 'local' | 'navegador' | 'externa' | 'ninguna' | undefined;
 
     const repo = primerValor(args, 'repo');
     const etiqueta = primerValor(args, 'etiqueta');
@@ -498,6 +500,28 @@ async function comandoActualizar(argv: readonly string[]): Promise<void> {
   }
 }
 
+async function comandoDescargarWhisper(argv: readonly string[]): Promise<void> {
+  const args = parsearArgs(argv);
+  const modeloRaw = primerValor(args, 'modelo') || 'base';
+  if (modeloRaw !== 'tiny' && modeloRaw !== 'base') {
+    throw new Error(`--modelo inválido: "${modeloRaw}". Usa: base (~75 MB) | tiny (~40 MB)`);
+  }
+  const conf = cargarConfig();
+  const infoModelo = MODELOS_WHISPER[modeloRaw];
+  console.log(
+    `Descargando Whisper "${modeloRaw}" (${infoModelo.idRepo}, ${infoModelo.tamanoAprox}) en ${carpetaModelosWhisper()}...`,
+  );
+  let ultimo = -1;
+  await descargarModeloWhisper(modeloRaw, (pct) => {
+    if (pct >= ultimo + 10 || pct === 100) {
+      ultimo = pct;
+      console.log(`  Progreso: ${pct}%`);
+    }
+  });
+  guardarConfig({ ...conf, modeloWhisper: modeloRaw });
+  console.log(`Listo: Whisper "${modeloRaw}" quedó disponible 100 % local.`);
+}
+
 function comandoExtension(argv: readonly string[]): void {
   const args = parsearArgs(argv);
   const copiarA = primerValor(args, 'copiar-a');
@@ -529,7 +553,7 @@ Uso:
     --repo <dueno/repo> | --local [carpeta] --respaldo-local <dir>
     --etiqueta <qa:entrada> --release <_qa-media>
     --project-owner <owner> --project-number <n> --columna <"Bandeja QA">
-    --cabecera <nombre> --transcripcion <local|externa|ninguna>
+    --cabecera <nombre> --transcripcion <local|navegador|externa|ninguna>
     --ruta <dir> --escribir-local --simular --no-interactivo
   mesa-qa diagnostico [--json] [--ruta <dir>]    Revisa Node, ffmpeg, gh, proyecto, tablero, Vite y extensión
   mesa-qa probar [--simular | --real] [--borrar] Verifica el recorrido completo sin ensuciar el tablero
@@ -538,6 +562,7 @@ Uso:
   mesa-qa actualizar [--simular] [--json]        Actualiza MesaDeQa (pull, install, build, extensión y skills)
     [--ruta <dir>] [--omitir-git]
   mesa-qa extension --copiar-a <ruta> | --estado Copia la extensión (soporta rutas Windows en WSL)
+  mesa-qa descargar-whisper [--modelo base|tiny] Descarga Whisper local ONNX en ~/.mesa-qa/modelos
   mesa-qa setup-github [opciones]                Crea etiqueta, Release _qa-media y columna en Project v2
   mesa-qa instalar-skill [opciones]              Instala la skill triaje-qa para tu agente de IA
     --agente <antigravity|gemini|claude|codex|cursor|todos> [--proyecto <dir>]
@@ -628,8 +653,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (comando === 'descargar-whisper') {
+    await comandoDescargarWhisper(resto);
+    return;
+  }
+
   console.error(
-    `Comando desconocido: ${comando}. Usa: serve | init | diagnostico | probar | instalar | actualizar | extension | proyectos | setup-github | instalar-skill | mcp | --version`,
+    `Comando desconocido: ${comando}. Usa: serve | init | diagnostico | probar | instalar | actualizar | extension | descargar-whisper | proyectos | setup-github | instalar-skill | mcp | --version`,
   );
   process.exit(1);
 }

@@ -1,5 +1,6 @@
 export * from './config.js';
 export * from './info-compilacion.js';
+export * from './whisper-local.js';
 export * from './extension-cli.js';
 export * from './resolver-repo.js';
 export * from './diagnostico.js';

@@ -77,7 +77,7 @@ La detección automática funciona en monorepos (`apps/web`), `git worktrees` (`
 | Ecosistema | Skill `triaje-qa` | Servidor MCP | Voz (`Alt + V`) |
 |---|---|---|---|
 | **Google** (Antigravity / Gemini CLI) | `~/.gemini/antigravity/skills/triaje-qa/SKILL.md` o `~/.gemini/skills/triaje-qa/SKILL.md` | `mcpServers.mesa-qa` en `~/.gemini/settings.json` | Por defecto `"local"` (no envía audio fuera). Con `transcripcion: "externa"`: lectura nativa de `audio.ogg`/`video.webm` + `GEMINI_API_KEY` opcional |
-| **Anthropic** (Claude Code) | `~/.claude/skills/triaje-qa/SKILL.md` | `claude mcp add mesa-qa -- node <ruta>/cli.js mcp` | Por defecto `"local"` (solo Whisper local si está instalado; no activa `Web Speech API` ni usa llaves). Con `transcripcion: "externa"`: `Web Speech API` + `GROQ_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` opcionales |
+| **Anthropic** (Claude Code) | `~/.claude/skills/triaje-qa/SKILL.md` | `claude mcp add mesa-qa -- node <ruta>/cli.js mcp` | Por defecto `"local"` (Whisper en tu PC si descargaste el modelo; no activa `Web Speech API` ni usa llaves). Con `transcripcion: "externa"`: `Web Speech API` + `GROQ_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` opcionales |
 | **OpenAI** (Codex CLI / Cursor) | `~/.codex/skills/triaje-qa/SKILL.md` o `.cursor/rules/triaje-qa.mdc` | `~/.codex/config.toml` o `.cursor/mcp.json` | Por defecto `"local"` (no activa `Web Speech API` ni usa `OPENAI_API_KEY`). Con `transcripcion: "externa"`: `OPENAI_API_KEY` (`whisper-1` o `OPENAI_TRANSCRIBE_MODEL`) + `Web Speech API` |
 
 ---
@@ -99,7 +99,7 @@ pnpm --dir ~/.mesa-qa-app build
 
 ### 2. Cargar la extensión en Chrome o Edge
 
-**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.4.0.zip` (o la versión más reciente) desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
+**Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.5.0.zip` (o la versión más reciente) desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
 
 **Opción en WSL (Chrome en Windows):** copia y registra la extensión automáticamente para recibir avisos si queda vieja (reemplaza la carpeta entera y **solo acepta una carpeta nueva, vacía o que ya sea copia de MesaDeQa** para no borrar archivos ajenos):
 
@@ -161,15 +161,17 @@ Abre tu aplicación en el navegador, verifica en el popup de la extensión que d
 
 ## Transcripción de voz y privacidad (`Alt + V`)
 
-Cada proyecto declara explícitamente su política en `transcripcion`:
+Puedes cambiar la política de cada proyecto **directamente desde el selector en el popup de la extensión** (sin tocar JSON ni terminal):
 
-- **`"local"` (por defecto):** **no** envía audio fuera del computador. Desactiva `webkitSpeechRecognition` del navegador (en Chrome envía la voz a Google) y **no** usa llaves `GROQ_API_KEY`, `GEMINI_API_KEY` ni `OPENAI_API_KEY` aunque existan en el entorno; solo usa Whisper local (`MESA_QA_WHISPER_BIN`) si está configurado.
-- **`"ninguna"`:** desactiva toda transcripción (ni navegador, ni local, ni externa); guarda el audio/video local para revisión manual.
-- **`"externa"` (requiere permiso explícito):** habilita el aviso previo y permite:
-  1. `Web Speech API` (`es-CO`) en el navegador (en Chrome envía audio a Google).
-  2. La cadena opcional del servidor: `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENAI_API_KEY` → `MESA_QA_WHISPER_BIN` → `web-speech+ia`.
+- **`"local"` (por defecto, 100 % privado):** usa **Whisper ONNX embebido** (`@huggingface/transformers`, se instala con `pnpm install` sin Python ni compilación C++). El modelo se descarga una sola vez fuera de Git en `~/.mesa-qa/modelos/` desde el botón **«Descargar Whisper»** del popup o con `mesa-qa descargar-whisper [--modelo base|tiny]` (`base` ~75 MB recomendado, `tiny` ~40 MB más rápido). **No** envía audio a Google ni usa llaves `GROQ_API_KEY`, `GEMINI_API_KEY` ni `OPENAI_API_KEY` aunque existan en el entorno. Si defines `MESA_QA_WHISPER_BIN`, lo prioriza.
+- **`"navegador"`:** activa `Web Speech API` (`es-CO`) para subtítulos en vivo en Chrome/Edge *(Chrome envía tu voz a Google)*. No usa API keys en el servidor.
+- **`"externa"` (requiere permiso explícito):** habilita `Web Speech API` y la cadena del servidor `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENAI_API_KEY` → `MESA_QA_WHISPER_BIN` → Whisper embebido → `web-speech+ia`.
+- **`"ninguna"`:** desactiva toda transcripción; guarda solo video y señales locales.
 
-Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explícito de privacidad** y exige confirmación del usuario.
+Antes de grabar, MesaDeQa muestra un **aviso de privacidad** y exige confirmación. Al terminar, muestra la **vista previa editable** de cada frase alineada con tus clics (`Pin 1`), recuadros (`Área 2`) y trazos láser antes de enviar.
+
+### Cómo se combina tu voz con lo que señalas
+Whisper solo devuelve cada frase con su intervalo `[inicioSeg, finSeg]`. Al mismo tiempo, MesaDeQa registra el milisegundo exacto (`tMs`) y el `archivo:línea` de cada clic, recuadro o trazo. Después, `alinearMarcasConSenales` cruza ambos tiempos con un margen de `± 800 ms` (y si hiciste un clic o recuadro en una pausa breve de hasta `2,5 s`, lo asigna a la frase más cercana). Además, los pines y recuadros se dibujan sobre el propio video y fotogramas PNG.
 
 ---
 
@@ -208,6 +210,7 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 | `mesa-qa instalar [--json] [--aplicar]` | Detecta el entorno, propone un plan (Vite vs servidor global) y aplica pasos seguros |
 | `mesa-qa actualizar [--simular] [--json]` | Actualiza MesaDeQa (`pull`, `install`, `build`, copia de extensión, skills existentes y avisos de migración; sin `skillsInstaladas`, solo refresca globales) |
 | `mesa-qa extension --copiar-a <ruta>` | Copia la extensión (convierte rutas Windows en WSL; solo acepta carpeta nueva, vacía o copia previa de MesaDeQa) y avisa si quedó desactualizada |
+| `mesa-qa descargar-whisper [--modelo base\|tiny]` | Descarga el modelo Whisper ONNX local una sola vez en `~/.mesa-qa/modelos/` |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
 | `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` (`--agente`, `--proyecto`, `--solo-proyecto`, `--destino <carpeta>`) |
 | `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |

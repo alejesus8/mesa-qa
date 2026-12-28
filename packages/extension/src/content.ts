@@ -161,6 +161,8 @@ import { crearElemento, mostrarToast } from './ui/utilidades.js';
       }
       if (modalAbierto) return;
       modalAbierto = true;
+      // La política pudo cambiar en el popup hace menos de un ciclo de refresco.
+      await refrescarEstado();
       const resTel = (await chrome.runtime.sendMessage({ tipo: 'OBTENER_TELEMETRIA' })) as {
         eventos?: EventoTelemetria[];
       };

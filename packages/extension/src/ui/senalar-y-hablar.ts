@@ -335,7 +335,7 @@ export async function iniciarSenalarYHablar(opciones: {
     subtitulo.textContent =
       politicaTranscripcion === 'ninguna'
         ? 'Grabando video + audio local (transcripción desactivada por política del proyecto).'
-        : 'Grabando video + audio local (sin enviar voz a Google; solo Whisper local si está configurado).';
+        : 'Grabando video + audio local (Whisper lo transcribirá en tu PC al terminar).';
   } else if (SpeechCtor) {
     recognition = new SpeechCtor();
     recognition.lang = 'es-CO';
@@ -521,28 +521,84 @@ function abrirRevisionVoz(args: {
 
   const cMarcas = crearElemento('div', 'campo');
   cMarcas.appendChild(crearElemento('label', undefined, 'Voz + puntos/áreas señalados'));
-  for (const m of marcas) {
-    const item = crearElemento('div', 'item-pin');
-    const ta = crearElemento('textarea', 'area');
-    ta.style.minHeight = '44px';
-    ta.value = m.texto;
-    ta.addEventListener('input', () => {
-      m.texto = ta.value;
-    });
-    item.appendChild(ta);
-    const resumen = [...new Set(
-      m.elementosSenalados.map((s) =>
-        s.gesto === 'area'
-          ? `▭Área${s.pinNumero ?? ''}(${s.elementosEnArea.length} els)`
-          : s.pinNumero
-            ? `Pin${s.pinNumero}:${s.elemento.origen.componente || s.elemento.selector}`
-            : s.elemento.origen.componente || s.elemento.selector,
-      ),
-    )].slice(0, 6);
-    if (resumen.length > 0) {
-      item.appendChild(crearElemento('div', 'codigo', `↳ ${resumen.join(' · ')}`));
+  const listaMarcas = crearElemento('div');
+  cMarcas.appendChild(listaMarcas);
+
+  function renderListaMarcas(lista: MarcaDeVoz[], mensajeVacio?: string): void {
+    listaMarcas.replaceChildren();
+    if (lista.length === 0) {
+      if (mensajeVacio) {
+        const aviso = crearElemento('div', 'codigo', mensajeVacio);
+        listaMarcas.appendChild(aviso);
+      }
+      return;
     }
-    cMarcas.appendChild(item);
+    for (const m of lista) {
+      const item = crearElemento('div', 'item-pin');
+      const ta = crearElemento('textarea', 'area');
+      ta.style.minHeight = '44px';
+      ta.value = m.texto;
+      ta.addEventListener('input', () => {
+        m.texto = ta.value;
+      });
+      item.appendChild(ta);
+      const resumen = [...new Set(
+        m.elementosSenalados.map((s) =>
+          s.gesto === 'area'
+            ? `▭Área${s.pinNumero ?? ''}(${s.elementosEnArea.length} els)`
+            : s.pinNumero
+              ? `Pin${s.pinNumero}:${s.elemento.origen.componente || s.elemento.selector}`
+              : s.elemento.origen.componente || s.elemento.selector,
+        ),
+      )].slice(0, 6);
+      if (resumen.length > 0) {
+        item.appendChild(crearElemento('div', 'codigo', `↳ ${resumen.join(' · ')}`));
+      }
+      listaMarcas.appendChild(item);
+    }
+  }
+
+  let marcasActuales = marcas;
+  const esPlaceholder =
+    marcasActuales.length === 0 ||
+    marcasActuales.every((m) => m.texto.startsWith('(Sin transcripción'));
+  const politica = proyecto?.transcripcion ?? 'local';
+
+  renderListaMarcas(
+    esPlaceholder && (politica === 'local' || politica === 'externa') ? [] : marcasActuales,
+    esPlaceholder && (politica === 'local' || politica === 'externa')
+      ? politica === 'local'
+        ? 'Transcribiendo tu voz en este computador…'
+        : 'Transcribiendo tu voz con el servicio configurado…'
+      : undefined,
+  );
+
+  // Vista previa editable antes de enviar: transcribe con Whisper local (o API si es "externa")
+  if (esPlaceholder && (politica === 'local' || politica === 'externa')) {
+    void chrome.runtime
+      .sendMessage({
+        tipo: 'TRANSCRIBIR_VOZ',
+        url: window.location.href,
+        videoBase64,
+        senalesDeVoz,
+        inicioGrabacionMs,
+      })
+      .then((res: { ok?: boolean; proveedor?: string; marcasDeVoz?: MarcaDeVoz[] } | undefined) => {
+        if (res?.ok && Array.isArray(res.marcasDeVoz) && res.marcasDeVoz.length > 0) {
+          marcasActuales = res.marcasDeVoz;
+          renderListaMarcas(marcasActuales);
+          return;
+        }
+        if (res?.proveedor === 'solo-local') {
+          renderListaMarcas(
+            marcasActuales,
+            'Whisper local no está descargado todavía. Ábrelo desde el ícono de MesaDeQa → Descargar Whisper.',
+          );
+          return;
+        }
+        renderListaMarcas(marcasActuales);
+      })
+      .catch(() => renderListaMarcas(marcasActuales));
   }
   panel.append(cTitulo, cDesc, cMarcas);
 
@@ -566,7 +622,7 @@ function abrirRevisionVoz(args: {
         modo: 'voz',
         titulo:
           inTitulo.value.trim() ||
-          marcas[0]?.texto.slice(0, 80) ||
+          marcasActuales[0]?.texto.slice(0, 80) ||
           `Explicación en voz (${window.location.pathname})`,
         descripcion: txDesc.value.trim(),
         tipo: 'mejora',
@@ -577,7 +633,7 @@ function abrirRevisionVoz(args: {
         cabecerasContexto: extraerContextoDeTelemetria(telemetria, proyecto),
         pines: [],
         operacionesMaqueta: [],
-        marcasDeVoz: marcas,
+        marcasDeVoz: marcasActuales,
         senalesDeVoz,
         inicioGrabacionMs,
         telemetria: telemetria.slice(-60),

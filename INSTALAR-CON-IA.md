@@ -126,7 +126,7 @@ Sirve para **cualquier** web (React, Vue, Svelte → Nivel 2 automático; Angula
     --ruta "$(pwd)"
   ```
    Si usa GitHub Projects v2, añade también `--project-owner`, `--project-number` y `--columna "Bandeja QA"`.
-   **Privacidad de voz:** por defecto se registra con `transcripcion: "local"` (sin enviar audio a Google ni usar llaves externas aunque estén en el entorno). Solo pasa `--transcripcion externa` si el usuario autorizó explícitamente enviar voz a terceros, o `--transcripcion ninguna` para desactivar toda transcripción.
+   **Privacidad de voz:** por defecto se registra con `transcripcion: "local"` (usa Whisper ONNX 100 % local en tu PC con `@huggingface/transformers`, sin enviar audio a Google ni usar llaves externas aunque estén en el entorno). El usuario puede cambiar entre `local`, `navegador`, `externa` o `ninguna` —y descargar el modelo Whisper con un clic— directamente desde el **popup de la extensión**, o ejecutar `mesa-qa descargar-whisper [--modelo base|tiny]`.
   Si el proyecto tiene cabeceras de contexto no sensibles, añade `--cabecera "x-tenant-id"`.
 
 - **Si NO usa GitHub o `gh` no está autenticado:**
@@ -196,7 +196,7 @@ Ejecuta el bloque que corresponda a tu ecosistema:
    ```bash
    claude mcp add mesa-qa -- node "$MESA_QA_CLI" mcp
    ```
-3. **Transcripción de voz (`Alt + V`):** Por defecto el proyecto usa `transcripcion: "local"`: **no** se activa `Web Speech API` (en Chrome envía audio a Google) ni se usan llaves de Groq, Gemini u OpenAI aunque estén en el entorno (solo `MESA_QA_WHISPER_BIN` si existe). Solo si el proyecto habilitó explícitamente `transcripcion: "externa"`, se activan `Web Speech API (es-CO)` y las llaves opcionales (`GROQ_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
+3. **Transcripción de voz (`Alt + V`):** Por defecto el proyecto usa `transcripcion: "local"`: **no** se activa `Web Speech API` (en Chrome envía audio a Google) ni se usan llaves de Groq, Gemini u OpenAI aunque estén en el entorno (solo Whisper en el computador: el modelo descargado o `MESA_QA_WHISPER_BIN`). Solo si el proyecto habilitó explícitamente `transcripcion: "externa"`, se activan `Web Speech API (es-CO)` y las llaves opcionales (`GROQ_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
 
 ### Si eres **OpenAI (Codex CLI / Cursor)**
 1. Instala la skill/regla `triaje-qa`:
@@ -246,7 +246,7 @@ Entrega al usuario un resumen corto y claro con:
      node "$MESA_QA_CLI" extension --copiar-a "C:\Users\TU_USUARIO\mesa-qa-extension"
      ```
      *(Solo acepta una carpeta nueva, vacía o que ya sea copia de MesaDeQa para no borrar archivos ajenos. También detecta si la copia quedó vieja al actualizar MesaDeQa.)*
-   - Descargar y descomprimir `mesa-qa-extension-v0.4.0.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
+   - Descargar y descomprimir `mesa-qa-extension-v0.5.0.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
    - Abrir `chrome://extensions` → activar **Modo de desarrollador** → **Cargar descomprimida** y elegir esa carpeta.
 3. **Cómo arrancar MesaDeQa cuando haga QA:**
    - **Si usa el complemento de Vite:** basta con `pnpm dev` (o `npm run dev`); no hace falta correr `serve`.

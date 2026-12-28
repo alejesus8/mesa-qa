@@ -29,7 +29,7 @@ export const esquemaProyecto = z.object({
   origenes: z.array(z.string().url()).min(1),
   respaldoLocal: z.string().optional(),
   cabecerasContexto: z.array(z.string()).default([]),
-  transcripcion: z.enum(['local', 'externa', 'ninguna']).default('local'),
+  transcripcion: z.enum(['local', 'navegador', 'externa', 'ninguna']).default('local'),
   destino: z.discriminatedUnion('tipo', [esquemaDestinoGithub, esquemaDestinoLocal]),
 });
 export type ProyectoQa = z.infer<typeof esquemaProyecto>;
@@ -40,6 +40,7 @@ export const esquemaConfigMesaQa = z.object({
   porDefecto: z.string().optional(),
   extensionesPermitidas: z.array(z.string().min(1)).default([]),
   token: z.string().min(1).optional(),
+  modeloWhisper: z.enum(['tiny', 'base']).default('base'),
   copiaExtension: z
     .object({
       ruta: z.string().min(1),
@@ -160,7 +161,7 @@ export interface CambiosInitProyecto {
   origenes?: string[];
   respaldoLocal?: string;
   cabecerasContexto?: string[];
-  transcripcion?: 'local' | 'externa' | 'ninguna';
+  transcripcion?: 'local' | 'navegador' | 'externa' | 'ninguna';
   destino?:
     | {
         tipo: 'github';
