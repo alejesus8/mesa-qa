@@ -515,7 +515,9 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         parsed.data.proyectoId
           ? conf.proyectos.find((p) => p.id === parsed.data.proyectoId)
           : resolverProyectoPorUrl(conf, parsed.data.url ?? '');
-      const existente = buscar(confDisco) ?? buscar(config);
+      // En modo middleware no se buscan proyectos ajenos en el config global para no pisar cacheProyecto.
+      const existente =
+        modo === 'middleware' ? buscar(config) : buscar(confDisco) ?? buscar(config);
 
       if (!existente) {
         responderJson(
@@ -833,6 +835,7 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
 
 export interface OpcionesMiddlewareDev {
   rutaRepo: string;
+  rutaConfig?: string;
   proyecto?: Partial<ProyectoQa>;
   framework?: string;
   publicarGithub?: typeof publicarEnGithub;
@@ -853,7 +856,7 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
     if (!cacheProyecto) {
       cacheProyecto = await autodetectarProyectoDesdeRepo(opciones.rutaRepo, opciones.proyecto);
     }
-    const confGlobal = cargarConfig();
+    const confGlobal = cargarConfig(opciones.rutaConfig);
     return {
       puerto: 4747,
       carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
@@ -867,8 +870,9 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
 
   const manejador = crearManejadorMesaQa({
     modo: 'middleware',
+    rutaConfig: opciones.rutaConfig,
     obtenerConfig: () => {
-      const confGlobal = cargarConfig();
+      const confGlobal = cargarConfig(opciones.rutaConfig);
       return {
         puerto: 4747,
         carpetaPorDefecto: join(opciones.rutaRepo, '.ai-workspace', 'qa'),
@@ -880,7 +884,9 @@ export function crearMiddlewareMesaQa(opciones: OpcionesMiddlewareDev) {
       };
     },
     alActualizarProyecto: (actualizado) => {
-      cacheProyecto = actualizado;
+      if (!cacheProyecto || cacheProyecto.id === actualizado.id) {
+        cacheProyecto = actualizado;
+      }
     },
     publicarGithub: opciones.publicarGithub,
     monitorGh,

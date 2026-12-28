@@ -124,6 +124,7 @@ import { crearElemento, mostrarToast } from './ui/utilidades.js';
     } catch {
       servidorOk = false;
       fuenteActual = 'desconectado';
+      proyectoActual = undefined;
       actualizarUiEstado();
     }
   }

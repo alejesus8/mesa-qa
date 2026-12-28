@@ -28,11 +28,26 @@ function decodificarDataUrlOBase64(entrada: string): Buffer {
 }
 
 /**
- * Un texto vacío también es una revisión: si la persona borró la frase en la vista previa,
- * volver a transcribir publicaría justo lo que quitó.
+ * Determina si las marcas de voz ya no deben volver a transcribirse en el servidor:
+ * - Un texto editado o borrado por la persona (`origen: 'usuario'`) o ya generado por el
+ *   servidor (`origen: 'servidor'`) siempre se respeta (incluido texto vacío tras borrar).
+ * - En `'externa'`, las marcas intactas de Chrome (`origen: 'navegador'`) SÍ permiten que
+ *   el servidor intente mejorarlas con Groq, Gemini u OpenAI si hay llave.
  */
-export function marcasYaRevisadas(marcas: ReporteDeQa['marcasDeVoz']): boolean {
-  return marcas.some((m) => !m.texto.startsWith('(Sin transcripción'));
+export function marcasYaRevisadas(
+  marcas: ReporteDeQa['marcasDeVoz'],
+  politica: PoliticaTranscripcion = 'local',
+): boolean {
+  if (marcas.length === 0) return false;
+  if (marcas.some((m) => m.origen === 'usuario' || m.origen === 'servidor')) {
+    return true;
+  }
+  const reales = marcas.filter((m) => !m.texto.startsWith('(Sin transcripción'));
+  if (reales.length === 0) return false;
+  if (politica === 'externa' && reales.every((m) => m.origen === 'navegador')) {
+    return false;
+  }
+  return true;
 }
 
 export async function guardarReporteLocal(
@@ -41,6 +56,7 @@ export async function guardarReporteLocal(
   opciones: {
     politicaTranscripcion?: PoliticaTranscripcion;
     modeloWhisper?: ModeloWhisperLocal;
+    transcribirAudio?: typeof transcribirAudioGratuito;
   } = {},
 ): Promise<ResultadoGuardadoLocal> {
   const fecha = solicitud.reporte.creadoEn.slice(0, 10) || new Date().toISOString().slice(0, 10);
@@ -88,12 +104,16 @@ export async function guardarReporteLocal(
       if (tieneAudio) {
         adjuntos.audioOgg = rutaAudioOgg;
         archivosBinarios.push(rutaAudioOgg);
-        if (!marcasYaRevisadas(marcasDeVozFinales)) {
-          const trans = await transcribirAudioGratuito(
-            rutaAudioOgg,
-            opciones.politicaTranscripcion ?? 'local',
-            { modeloWhisper: opciones.modeloWhisper },
-          );
+        const politica = opciones.politicaTranscripcion ?? 'local';
+        if (!marcasYaRevisadas(marcasDeVozFinales, politica)) {
+          const soloDeNavegador =
+            marcasDeVozFinales.length > 0 &&
+            marcasDeVozFinales.every((m) => m.origen === 'navegador');
+          const transcribir = opciones.transcribirAudio ?? transcribirAudioGratuito;
+          const trans = await transcribir(rutaAudioOgg, politica, {
+            modeloWhisper: opciones.modeloWhisper,
+            soloProveedoresExternos: soloDeNavegador,
+          });
           if (trans.segmentos.length > 0) {
             const inicioBase = solicitud.reporte.inicioGrabacionMs ?? Date.parse(solicitud.reporte.creadoEn);
             marcasDeVozFinales = alinearMarcasConSenales(
