@@ -138,7 +138,11 @@ Sirve para **cualquier** web (React, Vue, Svelte → Nivel 2 automático; Angula
     --local "$(pwd)/.mesa-qa/reportes" \
     --ruta "$(pwd)"
   ```
-  Verifica que `.mesa-qa/` esté en `.gitignore` (si el usuario autoriza editar `.gitignore`).
+  Si el usuario autoriza editar `.gitignore`, ignora el contenido temporal sin ocultar las reglas versionables de `.mesa-qa/triaje.md`:
+  ```gitignore
+  /.mesa-qa/*
+  !/.mesa-qa/triaje.md
+  ```
 
 ---
 
@@ -181,7 +185,7 @@ Ejecuta el bloque que corresponda a tu ecosistema:
      }
    }
    ```
-3. **Transcripción de voz (`Alt + V`):** En Antigravity/Gemini puedes escuchar `audio.ogg` o `video.webm` directamente con `read_file`. Opcionalmente, el usuario puede definir `GEMINI_API_KEY` (o `GROQ_API_KEY`) para transcripción automática al subir el reporte.
+3. **Transcripción de voz (`Alt + V`):** Por defecto el proyecto usa `transcripcion: "local"` (no envía audio fuera ni usa llaves externas). Solo si el proyecto habilitó explícitamente `transcripcion: "externa"`, puedes escuchar `audio.ogg` o `video.webm` con `read_file` o configurar `GEMINI_API_KEY` (o `GROQ_API_KEY`) para transcripción automática al subir el reporte.
 
 ### Si eres **Anthropic (Claude Code)**
 1. Instala la skill `triaje-qa`:
@@ -192,7 +196,7 @@ Ejecuta el bloque que corresponda a tu ecosistema:
    ```bash
    claude mcp add mesa-qa -- node "$MESA_QA_CLI" mcp
    ```
-3. **Transcripción de voz (`Alt + V`):** Recomienda al usuario configurar opcionalmente `GROQ_API_KEY` (tier gratuito), `OPENAI_API_KEY` (`whisper-1`), `GEMINI_API_KEY` o `MESA_QA_WHISPER_BIN` (Whisper local) para transcripciones de alta precisión en `reporte.json`. Sin ninguna llave, MesaDeQa conserva igualmente los subtítulos del navegador (`Web Speech API es-CO`).
+3. **Transcripción de voz (`Alt + V`):** Por defecto el proyecto usa `transcripcion: "local"`: **no** se activa `Web Speech API` (en Chrome envía audio a Google) ni se usan llaves de Groq, Gemini u OpenAI aunque estén en el entorno (solo Whisper en el computador: el modelo descargado o `MESA_QA_WHISPER_BIN`). Solo si el proyecto habilitó explícitamente `transcripcion: "externa"`, se activan `Web Speech API (es-CO)` y las llaves opcionales (`GROQ_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
 
 ### Si eres **OpenAI (Codex CLI / Cursor)**
 1. Instala la skill/regla `triaje-qa`:
@@ -218,7 +222,7 @@ Ejecuta el bloque que corresponda a tu ecosistema:
      }
      ```
 3. Si el proyecto tiene `AGENTS.md`, agrega una nota breve indicando que para procesar reportes de QA se sigue `triaje-qa` y el MCP `mesa-qa`.
-4. **Transcripción de voz (`Alt + V`):** Si el usuario ya tiene `OPENAI_API_KEY`, MesaDeQa la detecta automáticamente y transcribe `audio.ogg` usando `whisper-1` (configurable con `OPENAI_TRANSCRIBE_MODEL`).
+4. **Transcripción de voz (`Alt + V`):** Por defecto el proyecto usa `transcripcion: "local"`: `OPENAI_API_KEY` **no** se usa automáticamente ni se activa `Web Speech API`. Solo si el proyecto habilitó explícitamente `transcripcion: "externa"`, MesaDeQa detecta `OPENAI_API_KEY` y transcribe `audio.ogg` usando `whisper-1` (configurable con `OPENAI_TRANSCRIBE_MODEL`).
 
 ---
 
@@ -241,13 +245,15 @@ Entrega al usuario un resumen corto y claro con:
      ```bash
      node "$MESA_QA_CLI" extension --copiar-a "C:\Users\TU_USUARIO\mesa-qa-extension"
      ```
-     *(También detecta si la copia quedó vieja al actualizar MesaDeQa.)*
-   - Descargar y descomprimir `mesa-qa-extension-v0.4.0.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
+     *(Solo acepta una carpeta nueva, vacía o que ya sea copia de MesaDeQa para no borrar archivos ajenos. También detecta si la copia quedó vieja al actualizar MesaDeQa.)*
+   - Descargar y descomprimir `mesa-qa-extension-v0.5.0.zip` (o la versión más reciente) desde `https://github.com/alejesus8/mesa-qa/releases` (o usar la carpeta `<MESA_QA_DIR>/packages/extension/dist`).
    - Abrir `chrome://extensions` → activar **Modo de desarrollador** → **Cargar descomprimida** y elegir esa carpeta.
 3. **Cómo arrancar MesaDeQa cuando haga QA:**
-   ```bash
-   node ~/.mesa-qa-app/packages/server/dist/cli.js serve
-   ```
+   - **Si usa el complemento de Vite:** basta con `pnpm dev` (o `npm run dev`); no hace falta correr `serve`.
+   - **Si NO usa el complemento de Vite:**
+     ```bash
+     node ~/.mesa-qa-app/packages/server/dist/cli.js serve
+     ```
 4. **Los 4 atajos en el navegador:**
    - `Alt + C`: **Disparo en Frío** (congela `:hover`, tooltips y menús + pines `① ② ③`).
    - `Alt + R`: **Replay últimos 30 s** (buffer inmune a `F5`, timeline de red/consola/recargas).
