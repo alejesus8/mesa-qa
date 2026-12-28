@@ -45,8 +45,13 @@ node ~/.mesa-qa-app/packages/server/dist/cli.js actualizar
 
 El comando verifica que `~/.mesa-qa-app` no tenga cambios locales sin guardar, corre `git pull --ff-only`, `pnpm install` y `pnpm build`, vuelve a copiar la extensión si registraste una ruta (p. ej. WSL → Windows), refresca solo tus skills `triaje-qa` ya instaladas (sin pisar tu configuración ni `.mesa-qa/triaje.md`) y avisa si tu proyecto necesita alguna migración (como envolver `mesaDeQa()` en `try/catch`).
 
-> **Nota para instalaciones anteriores a `v0.4.0`:** si tu copia aún no tiene el subcomando `actualizar`, ejecuta una única vez:
-> `git -C ~/.mesa-qa-app pull --ff-only && pnpm --dir ~/.mesa-qa-app install && pnpm --dir ~/.mesa-qa-app build`
+> **Nota sobre skills en proyectos:** si `skillsInstaladas` no tiene rutas registradas (p. ej. en instalaciones anteriores a `v0.4.0` o copias hechas a mano), `actualizar` **solo refresca las skills globales existentes en `$HOME`, no la copia del proyecto**. Para incluir la copia del proyecto, regístrala una vez con `mesa-qa instalar-skill --solo-proyecto --proyecto "$(pwd)"` (o `--destino <carpeta>`).
+
+> **Nota para instalaciones anteriores a `v0.4.0`:** si tu copia aún no tiene el subcomando `actualizar`, sigue estos 4 pasos una única vez:
+> 1. **Anota antes el commit actual** (`git -C ~/.mesa-qa-app rev-parse --short HEAD`), porque después del `pull` manual, `actualizar` mostrará `antes` y `despues` iguales.
+> 2. Actualiza y compila: `git -C ~/.mesa-qa-app pull --ff-only && pnpm --dir ~/.mesa-qa-app install && pnpm --dir ~/.mesa-qa-app build`
+> 3. **En WSL**, si Chrome ya carga una carpeta en Windows, regístrala primero con `node ~/.mesa-qa-app/packages/server/dist/cli.js extension --copiar-a "<carpeta_que_ya_carga_Chrome>"` (solo acepta una carpeta nueva, vacía o que ya sea copia de MesaDeQa). Si no está registrada, `actualizar` no sabrá dónde está y la extensión quedará vieja.
+> 4. Corre `node ~/.mesa-qa-app/packages/server/dist/cli.js actualizar` para refrescar las skills globales existentes y revisar avisos de migración.
 
 Después solo quedan dos pasos rápidos en el navegador/terminal cuando aplique:
 1. En `chrome://extensions` (o `edge://extensions`), haz clic en **Recargar (↻)** sobre **MesaDeQa**.
@@ -71,9 +76,9 @@ La detección automática funciona en monorepos (`apps/web`), `git worktrees` (`
 
 | Ecosistema | Skill `triaje-qa` | Servidor MCP | Voz (`Alt + V`) |
 |---|---|---|---|
-| **Google** (Antigravity / Gemini CLI) | `~/.gemini/antigravity/skills/triaje-qa/SKILL.md` o `~/.gemini/skills/triaje-qa/SKILL.md` | `mcpServers.mesa-qa` en `~/.gemini/settings.json` | Lectura nativa de `audio.ogg`/`video.webm` + `GEMINI_API_KEY` opcional |
-| **Anthropic** (Claude Code) | `~/.claude/skills/triaje-qa/SKILL.md` | `claude mcp add mesa-qa -- node <ruta>/cli.js mcp` | `Web Speech API` + `GROQ_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / Whisper local opcional |
-| **OpenAI** (Codex CLI / Cursor) | `~/.codex/skills/triaje-qa/SKILL.md` o `.cursor/rules/triaje-qa.mdc` | `~/.codex/config.toml` o `.cursor/mcp.json` | `OPENAI_API_KEY` (`whisper-1` o `OPENAI_TRANSCRIBE_MODEL`) + `Web Speech API` |
+| **Google** (Antigravity / Gemini CLI) | `~/.gemini/antigravity/skills/triaje-qa/SKILL.md` o `~/.gemini/skills/triaje-qa/SKILL.md` | `mcpServers.mesa-qa` en `~/.gemini/settings.json` | Por defecto `"local"` (no envía audio fuera). Con `transcripcion: "externa"`: lectura nativa de `audio.ogg`/`video.webm` + `GEMINI_API_KEY` opcional |
+| **Anthropic** (Claude Code) | `~/.claude/skills/triaje-qa/SKILL.md` | `claude mcp add mesa-qa -- node <ruta>/cli.js mcp` | Por defecto `"local"` (solo Whisper local si está instalado; no activa `Web Speech API` ni usa llaves). Con `transcripcion: "externa"`: `Web Speech API` + `GROQ_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` opcionales |
+| **OpenAI** (Codex CLI / Cursor) | `~/.codex/skills/triaje-qa/SKILL.md` o `.cursor/rules/triaje-qa.mdc` | `~/.codex/config.toml` o `.cursor/mcp.json` | Por defecto `"local"` (no activa `Web Speech API` ni usa `OPENAI_API_KEY`). Con `transcripcion: "externa"`: `OPENAI_API_KEY` (`whisper-1` o `OPENAI_TRANSCRIBE_MODEL`) + `Web Speech API` |
 
 ---
 
@@ -96,7 +101,7 @@ pnpm --dir ~/.mesa-qa-app build
 
 **Opción rápida (sin compilar):** descarga `mesa-qa-extension-v0.4.0.zip` (o la versión más reciente) desde los [Releases](https://github.com/alejesus8/mesa-qa/releases) y descomprímelo.
 
-**Opción en WSL (Chrome en Windows):** copia y registra la extensión automáticamente para recibir avisos si queda vieja:
+**Opción en WSL (Chrome en Windows):** copia y registra la extensión automáticamente para recibir avisos si queda vieja (reemplaza la carpeta entera y **solo acepta una carpeta nueva, vacía o que ya sea copia de MesaDeQa** para no borrar archivos ajenos):
 
 ```bash
 node ~/.mesa-qa-app/packages/server/dist/cli.js extension --copiar-a "C:\Users\TU_USUARIO\mesa-qa-extension"
@@ -141,7 +146,10 @@ node ~/.mesa-qa-app/packages/server/dist/cli.js instalar-skill --agente todos --
 
 También puedes filtrar por ecosistema: `--agente antigravity`, `gemini`, `claude`, `codex` o `cursor`.
 
-### 5. Arrancar el servidor local y empezar a capturar
+### 5. Arrancar y empezar a capturar
+
+- **Si tu proyecto usa el complemento de Vite:** basta con **`pnpm dev`** (o `npm run dev`). No hace falta encender `serve`.
+- **Si NO usa el complemento de Vite:** arranca el servidor local:
 
 ```bash
 node ~/.mesa-qa-app/packages/server/dist/cli.js serve
@@ -198,8 +206,8 @@ Antes de empezar cualquier grabación de voz, MesaDeQa muestra un **aviso explí
 | `mesa-qa diagnostico [--json]` | Revisa Node, `ffmpeg`, `gh`, proyecto, tablero, complemento Vite, extensión y versiones con causa y arreglo |
 | `mesa-qa probar [--simular \| --real]` | Recorre todo el flujo sin ensuciar el tablero (o crea un Issue marcado como prueba con `--real` y ofrece borrarlo) |
 | `mesa-qa instalar [--json] [--aplicar]` | Detecta el entorno, propone un plan (Vite vs servidor global) y aplica pasos seguros |
-| `mesa-qa actualizar [--simular] [--json]` | Actualiza MesaDeQa (`pull`, `install`, `build`, copia de extensión, skills existentes y avisos de migración) |
-| `mesa-qa extension --copiar-a <ruta>` | Copia la extensión (convierte rutas Windows en WSL) y avisa si quedó desactualizada |
+| `mesa-qa actualizar [--simular] [--json]` | Actualiza MesaDeQa (`pull`, `install`, `build`, copia de extensión, skills existentes y avisos de migración; sin `skillsInstaladas`, solo refresca globales) |
+| `mesa-qa extension --copiar-a <ruta>` | Copia la extensión (convierte rutas Windows en WSL; solo acepta carpeta nueva, vacía o copia previa de MesaDeQa) y avisa si quedó desactualizada |
 | `mesa-qa setup-github [flags]` | Crea etiqueta `qa:entrada`, Release `_qa-media` y columna en Project v2 |
 | `mesa-qa instalar-skill [flags]` | Instala `triaje-qa` (`--agente`, `--proyecto`, `--solo-proyecto`, `--destino <carpeta>`) |
 | `mesa-qa proyectos` | Lista los proyectos registrados en `~/.mesa-qa/config.json` |
