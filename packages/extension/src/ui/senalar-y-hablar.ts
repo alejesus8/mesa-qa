@@ -519,7 +519,7 @@ function abrirRevisionVoz(args: {
   const txDesc = crearElemento('textarea', 'area');
   cDesc.appendChild(txDesc);
 
-    const cMarcas = crearElemento('div', 'campo');
+  const cMarcas = crearElemento('div', 'campo');
   cMarcas.appendChild(crearElemento('label', undefined, 'Voz + puntos/áreas señalados'));
   const listaMarcas = crearElemento('div');
   cMarcas.appendChild(listaMarcas);
@@ -567,7 +567,9 @@ function abrirRevisionVoz(args: {
   renderListaMarcas(
     esPlaceholder && (politica === 'local' || politica === 'externa') ? [] : marcasActuales,
     esPlaceholder && (politica === 'local' || politica === 'externa')
-      ? 'Transcribiendo tu voz localmente en el servidor…'
+      ? politica === 'local'
+        ? 'Transcribiendo tu voz en este computador…'
+        : 'Transcribiendo tu voz con el servicio configurado…'
       : undefined,
   );
 

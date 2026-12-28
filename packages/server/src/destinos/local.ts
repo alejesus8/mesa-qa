@@ -27,6 +27,14 @@ function decodificarDataUrlOBase64(entrada: string): Buffer {
   return Buffer.from(base64, 'base64');
 }
 
+/**
+ * Un texto vacío también es una revisión: si la persona borró la frase en la vista previa,
+ * volver a transcribir publicaría justo lo que quitó.
+ */
+export function marcasYaRevisadas(marcas: ReporteDeQa['marcasDeVoz']): boolean {
+  return marcas.some((m) => !m.texto.startsWith('(Sin transcripción'));
+}
+
 export async function guardarReporteLocal(
   carpetaBase: string,
   solicitud: SolicitudReportar,
@@ -80,10 +88,7 @@ export async function guardarReporteLocal(
       if (tieneAudio) {
         adjuntos.audioOgg = rutaAudioOgg;
         archivosBinarios.push(rutaAudioOgg);
-        const yaEditadas = marcasDeVozFinales.some(
-          (m) => m.texto.trim().length > 0 && !m.texto.startsWith('(Sin transcripción'),
-        );
-        if (!yaEditadas) {
+        if (!marcasYaRevisadas(marcasDeVozFinales)) {
           const trans = await transcribirAudioGratuito(
             rutaAudioOgg,
             opciones.politicaTranscripcion ?? 'local',

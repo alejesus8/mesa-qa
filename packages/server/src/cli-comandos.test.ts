@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ejecutarActualizar } from './actualizar.js';
 import { esquemaConfigMesaQa } from './config.js';
+import { marcasYaRevisadas } from './destinos/local.js';
 import { ejecutarDiagnostico } from './diagnostico.js';
 import { copiarExtensionA, evaluarCopiaExtension, normalizarRutaWsl } from './extension-cli.js';
 import { ejecutarInstalar } from './instalar.js';
@@ -508,5 +509,61 @@ describe('v0.5.0: Whisper local embebido, selector de popup y alineación en pau
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('una página sin proyecto nunca hereda la política de voz de otro proyecto', async () => {
+    const dir = crearTempDir();
+    const configPath = join(dir, 'config.json');
+    const ajeno = {
+      id: 'ajeno',
+      nombre: 'Ajeno',
+      rutaLocal: dir,
+      origenes: ['http://localhost:5001'],
+      // `ninguna` delata la herencia igual que `externa`, sin llamar a un servicio.
+      transcripcion: 'ninguna',
+      destino: { tipo: 'local', carpeta: dir },
+    };
+    writeFileSync(configPath, JSON.stringify({ carpetaPorDefecto: dir, proyectos: [ajeno] }), 'utf8');
+    const video = join(dir, 'voz.webm');
+    await execFileAsync(rutaFfmpeg(), [
+      '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', video,
+    ]);
+
+    const modelosAntes = process.env.MESA_QA_MODELOS_DIR;
+    process.env.MESA_QA_MODELOS_DIR = join(dir, 'sin-modelos');
+    const { server, puerto } = await iniciarServidorMesaQa({ puerto: 0, rutaConfig: configPath });
+    const enviar = (ruta: string, cuerpo: unknown) =>
+      fetch(`http://127.0.0.1:${puerto}${ruta}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(cuerpo),
+      });
+    try {
+      const url = 'http://localhost:9999/';
+      const res = await enviar('/transcribir', {
+        url,
+        videoBase64: readFileSync(video).toString('base64'),
+      });
+      expect(((await res.json()) as { proveedor: string }).proveedor).toBe('solo-local');
+
+      const cambio = await enviar('/proyecto/transcripcion', {
+        proyectoId: 'no-existe',
+        url,
+        transcripcion: 'externa',
+      });
+      expect(cambio.status).toBe(404);
+      expect(readFileSync(configPath, 'utf8')).not.toContain('externa');
+    } finally {
+      if (modelosAntes === undefined) delete process.env.MESA_QA_MODELOS_DIR;
+      else process.env.MESA_QA_MODELOS_DIR = modelosAntes;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 20_000);
+
+  it('respeta la frase que la persona borró en la vista previa', () => {
+    const marca = (texto: string) => ({ tInicioMs: 0, tFinMs: 1, texto, elementosSenalados: [] });
+    expect(marcasYaRevisadas([marca('')])).toBe(true);
+    expect(marcasYaRevisadas([marca('(Sin transcripción en vivo)')])).toBe(false);
+    expect(marcasYaRevisadas([])).toBe(false);
   });
 });

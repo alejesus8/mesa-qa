@@ -338,6 +338,17 @@ const esquemaTranscribirVoz = z.object({
   inicioGrabacionMs: z.number().optional(),
 });
 
+/**
+ * La política es la misma que `/proyecto` le mostró a la página. Sin proyecto para esa
+ * URL es `'local'`: tomar la de otro proyecto enviaría la voz afuera tras prometer que no.
+ */
+function politicaDeVoz(config: ConfigMesaQa, url: string, proyectoId?: string): PoliticaTranscripcion {
+  const proyecto = proyectoId
+    ? config.proyectos.find((p) => p.id === proyectoId)
+    : resolverProyectoPorUrl(config, url);
+  return proyecto?.transcripcion ?? 'local';
+}
+
 function construirEstadoTranscripcion(
   config: ConfigMesaQa,
   proyecto?: ProyectoQa,
@@ -499,12 +510,12 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         return;
       }
       const confDisco = cargarConfig(rutaConfig);
-      const existente =
-        (parsed.data.proyectoId
-          ? confDisco.proyectos.find((p) => p.id === parsed.data.proyectoId)
-          : undefined) ??
-        (parsed.data.url ? resolverProyectoPorUrl(confDisco, parsed.data.url) : undefined) ??
-        config.proyectos[0];
+      // `config` cubre el proyecto autodetectado por Vite, que aún no está en el disco.
+      const buscar = (conf: ConfigMesaQa): ProyectoQa | undefined =>
+        parsed.data.proyectoId
+          ? conf.proyectos.find((p) => p.id === parsed.data.proyectoId)
+          : resolverProyectoPorUrl(conf, parsed.data.url ?? '');
+      const existente = buscar(confDisco) ?? buscar(config);
 
       if (!existente) {
         responderJson(
@@ -551,13 +562,7 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
         );
         return;
       }
-      const proyecto =
-        (parsed.data.proyectoId
-          ? config.proyectos.find((p) => p.id === parsed.data.proyectoId)
-          : undefined) ??
-        (parsed.data.url ? resolverProyectoPorUrl(config, parsed.data.url) : undefined) ??
-        config.proyectos[0];
-      const politica: PoliticaTranscripcion = proyecto?.transcripcion ?? 'local';
+      const politica = politicaDeVoz(config, parsed.data.url ?? '', parsed.data.proyectoId);
       const modeloWhisper: ModeloWhisperLocal = config.modeloWhisper ?? 'base';
 
       if (politica === 'ninguna' || politica === 'navegador') {
@@ -713,7 +718,7 @@ export function crearManejadorMesaQa(opciones: OpcionesServidor = {}) {
           adjuntosBase64: parsed.data.adjuntosBase64,
         },
         {
-          politicaTranscripcion: proyecto?.transcripcion ?? 'local',
+          politicaTranscripcion: politicaDeVoz(config, parsed.data.reporte.url),
           modeloWhisper: config.modeloWhisper ?? 'base',
         },
       );
